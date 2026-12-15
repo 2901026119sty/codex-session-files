@@ -1,6 +1,8 @@
-# Codex Session Files · 会话文件 1.4.1
+# Codex Session Files · Codex 会话文件管理器
 
-在 **Windows 版 Codex 桌面端**的右侧栏，按聊天找回你和 Codex 用过的文件。看缩略图认出想要的图片，筛出改动过的文档和代码，再回到生成它们的那段对话。
+想找回 Codex 生成的文件，或从一张图跳回当时的聊天记录？这款 **Windows 版 Codex 桌面插件**在右侧栏按会话建立文件索引。你可以检索文件名和路径、看图片缩略图、预览文档和代码，也能筛出 Agent 改动过的文件。
+
+**File search, preview and chat navigation for OpenAI Codex Desktop on Windows.** Browse generated files and other artifacts by session, spot images in a thumbnail gallery and review file changes. Use the sidebar to reveal a file in Windows File Explorer or search the conversation for the original message.
 
 **[什么时候用](#什么时候用) · [如何使用](#如何使用) · [安装](#在-windows-上安装) · [English](#english)**
 
@@ -23,15 +25,19 @@
 
 ## 什么时候用
 
+### 常见问题 · 文件检索、预览与聊天定位
+
 | 如果你遇到过这样的情况 | 可以怎么找 |
 | --- | --- |
-| 「刚才 Codex 生成的图片保存在哪里了？」 | 选对应会话 → 图片 → 看缩略图 → 点「本地」打开所在目录。 |
+| 「Codex 之前生成的文件保存在哪里？只记得图片长什么样。」 | 选对应会话 → 图片 → 看缩略图 → 点「本地」打开所在目录。 |
 | 「图我认识，但微信截图和剪贴板图片的名字都是一长串字符。」 | 先看缩略图，再从「聊天」尝试查找附件旁的提问。 |
 | 「同一张图有 PNG 和 SVG，我想继续改矢量稿。」 | 搜 `.svg` 或输入多个路径片段，例如 `layout svg`，结合父目录分辨不同版本。 |
-| 「只想看交付物，不想在一堆 JSON 和脚本里翻。」 | 用「前端」看图片、文档等产物；用「后端」集中看代码和配置。 |
+| 「如何只看这个会话的生成产物，过滤掉 JSON 和脚本？」 | 用「前端」看图片、文档等产物；用「后端」集中看代码和配置。 |
 | 「让 Agent 改完项目后，想看看它动过哪些文件。」 | 用「改动过」查看记录里识别出的写入、修改和删除，再用 Git diff 核实实际变化。 |
-| 「那次为什么要改这张图？当时讨论了什么？」 | 点「聊天」，插件会尝试用链接文字、附近的标题或正文在当前聊天中查找。 |
+| 「如何从文件跳转到当时的聊天消息？」 | 打开原会话，点文件旁的「聊天」。搜不到文件名时，插件会尝试用同轮问答定位到附近的讨论。 |
 | 「两个聊天共用一个项目文件夹，怎么分辨各自处理过什么？」 | 切换会话查看各自日志里出现过的文件。相同文件可以出现在多个会话中。 |
+
+**如何在 Codex Desktop 中预览 PDF、Word、Excel 和 PPT？** 选「文档」，再点文件名。完整安装后可查看 PDF 页面、Word（DOCX）和 PowerPoint（PPTX）的文字，以及 Excel（XLSX）的表格片段。Office 预览不保留完整排版。
 
 ## 如何使用
 
@@ -52,11 +58,14 @@
 [Download the Windows ZIP](https://github.com/2901026119sty/codex-session-files/releases/latest), extract it and run **Install.cmd**. After restarting Codex, allow time for sidebar discovery (about 20 seconds in one setup), then reopen **+**. If an old chat preview stops working, **本地** reveals the original file when it still exists. If a filename appeared only in tool output, **聊天** tries text from the same turn after a zero-result search. This can locate the discussion even when no file link is visible. It depends on loaded history and does not recover deleted files.
 
 
-**Codex Session Files** is a community plugin for OpenAI Codex Desktop on Windows. It adds a per-chat file browser to the right sidebar. Use it when you remember the conversation or what an image looked like, but have forgotten the filename or output folder.
+### FAQ · Using the sidebar file manager
+
+This community plugin builds a per-chat file index from local Codex session logs. It can find a path mentioned in a tool result even if the filename never appeared in the visible transcript.
 
 - **Where did Codex save my generated files?** Select a local session, browse image thumbnails, and reveal a file in Windows Explorer or copy its path.
+- **How can I browse artifacts from Codex sessions?** Pick a conversation and filter by images or documents. File preview supports PDF pages, Word and PowerPoint text, Excel cell data and source code. Office previews are partial.
 - **Which files did the agent change?** Filter inferred writes, edits and deletions, then verify changes in Git. Search by path or extension to separate deliverables from scripts and JSON.
-- **How do I find the original message?** Open the matching chat and use the chat lookup action. It tries visible link labels and nearby text when a filename is absent from the rendered conversation.
+- **Can I jump to a message from a file in my Codex chat history?** Open the matching chat and use the chat lookup action. It tries visible link labels and nearby text when a filename is absent from the rendered conversation.
 - **Can I recover an earlier version?** The panel previews current files on disk. It cannot restore deleted or overwritten files. Session records are incomplete and may include incidental path mentions.
 
 Requires local Codex session history and a desktop build with MCP Apps sidebar support. Open the right sidebar, select **+ → 会话文件**, then pick a session. The panel uses Chinese labels. See the [Windows setup steps](#在-windows-上安装) below.
