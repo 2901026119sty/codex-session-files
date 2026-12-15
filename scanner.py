@@ -55,6 +55,14 @@ def scan(row, unique, cursor=None):
     records={}
     turn=0
     ignored=set()
+    hints={}
+    def remember(role,body):
+        if not turn or body.lstrip().startswith(('<','# Files mentioned','[Image')):return
+        choices=[]
+        for phrase in anchors(body[:3500],0):
+            if re.search(r'(?i)https?:|[a-z]:[\\/]|password|token|密码|密钥|sk-|@|验证码',phrase):continue
+            choices.append(phrase)
+        if choices:hints.setdefault(turn,{})[role]=tuple(choices)
     def add(raw,action='提及',base=None,missing=False):
         raw=unquote(raw.strip().strip('<>')).removeprefix('file:///')
         raw=re.sub(r'^/([a-zA-Z]:)',r'\1',raw)
@@ -98,7 +106,7 @@ def scan(row, unique, cursor=None):
         linkset=links if kind!='assistant' else re.compile(r'\]\(<?((?:/?[a-zA-Z]:[\\/]|\.\.?/)[^\n>)]*?)>?\)')
         for match in linkset.finditer(text):
             target=match[1].split('#')[0]
-            item=add(target,'提及',base)
+            item=add(target,'提及',base,kind=='assistant' and bool(re.match(r'^/?[a-zA-Z]:',target)))
             if item and kind=='assistant':
                 title=re.search(r'\[([^\[\]\n]{1,180})$',text[max(0,match.start()-182):match.start()])
                 label=title[1].strip(' *~`') if title else ''
@@ -132,16 +140,19 @@ def scan(row, unique, cursor=None):
             if stream.read(min(512,offset))==cursor["tail"]:
                 records={k:v.copy() for k,v in cursor["records"].items()}
                 turn=cursor["turn"]
+                hints={k:v.copy() for k,v in cursor.get("hints",{}).items()}
             else:
                 stream.seek(0)
         checkpoint=stream.tell()
         checkpoint_turn=turn
         checkpoint_records=None
+        checkpoint_hints=None
         for line in stream:
             if line.endswith(b"\n"):
                 checkpoint=stream.tell()
             else:
                 checkpoint_turn=turn
+                checkpoint_hints={k:v.copy() for k,v in hints.items()}
                 checkpoint_records={k:v.copy() for k,v in records.items()}
             if b'"event_msg"' not in line[:130] and b'"response_item"' not in line[:130]:continue
             try:a=json.loads(line)['payload']
@@ -158,13 +169,16 @@ def scan(row, unique, cursor=None):
                     if a['role']=='user':
                         body='\n'.join(x.get('text','') for x in a.get('content',[]) if not x.get('text','').startswith('<image'))
                         head,sep,request=body.partition('My request:')
+                        remember('user',request if sep else body)
                         if sep:
                             terms=anchors(request,0)
                             for line0 in head.splitlines():
                                 if not line0.startswith('## ') or ': ' not in line0:continue
-                                it=add(line0.split(': ',1)[1],'提及',cwd)
+                                it=add(line0.split(': ',1)[1],'提及',cwd,True)
                                 if it and terms and not it.get('chatLabel'):
                                     it.update(chatLabel=terms[0],chatTurn=turn,nearby=terms[1:],attachment=True)
+                    elif a.get('phase') in (None,'final_answer'):
+                        remember('assistant','\n'.join(x.get('text','') for x in a.get('content',[])))
                     for part in a.get('content',[]):
                         txt=part.get('text','')
                         if not txt.startswith(('<environment_context>','<permissions','<skills','<app-context>')):parse(txt,a.get('role'),cwd)
@@ -190,7 +204,7 @@ def scan(row, unique, cursor=None):
                 continue
         if cursor is not None:
             stream.seek(max(0,checkpoint-512))
-            cursor.update(identity=identity, offset=checkpoint, tail=stream.read(min(512,checkpoint)),
+            cursor.update(identity=identity, hints=hints if checkpoint_hints is None else checkpoint_hints, offset=checkpoint, tail=stream.read(min(512,checkpoint)),
                           turn=turn if checkpoint_records is None else checkpoint_turn,
                           records=checkpoint_records if checkpoint_records is not None else {k:v.copy() for k,v in records.items()})
     for item in records.values():
@@ -206,3 +220,15 @@ def scan(row, unique, cursor=None):
             for p in root.rglob('*'):
                 if p.is_file() and os.path.normcase(str(p)) not in records:add(str(p),'目录')
     return sorted(records.values(),key=lambda x:(x['last'],x['stamp']),reverse=True)
+
+def chat_terms(item,cursor):
+    name=Path(item['path']).name
+    turn=item.get('chatTurn') or item.get('last')
+    context=cursor.get('hints',{}).get(turn,{}) if item['action']!='目录' else {}
+    direct=item.get('chatLabel') or name
+    other=[s.casefold() for n,roles in cursor.get('hints',{}).items() if n!=turn
+           for phrases in roles.values() for s in phrases]
+    def distinctive(role):
+        return next((x for x in context.get(role,()) if not any(x.casefold() in s for s in other)),None)
+    values=[direct,*item.get('nearby',[])[:2],name,distinctive('user'),distinctive('assistant')]
+    return list(dict.fromkeys(x for x in values if x)),turn

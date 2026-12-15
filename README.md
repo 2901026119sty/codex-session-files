@@ -1,8 +1,17 @@
-# Codex Session Files · 会话文件 1.4.0
+# Codex Session Files · 会话文件 1.4.1
 
 在 **Windows 版 Codex 桌面端**的右侧栏，按聊天找回你和 Codex 用过的文件。看缩略图认出想要的图片，筛出改动过的文档和代码，再回到生成它们的那段对话。
 
 **[什么时候用](#什么时候用) · [如何使用](#如何使用) · [安装](#在-windows-上安装) · [English](#english)**
+
+**[下载 Windows 安装包](https://github.com/2901026119sty/codex-session-files/releases/latest)** · 在 Assets 中选择带 Windows 的 ZIP，完整解压后双击 **Install.cmd**。升级同样操作。请先看下方环境要求。
+
+## 在真实项目里怎么找文件
+
+- **刚启动，右侧加号里没有入口？** 实际使用中有时需要等约 20 秒。等桌面端加载后关掉菜单再点一次「＋」。如果一直没有，检查插件是否启用，再看下方安装提示。20 秒是一次使用经验，具体时间因环境而异。
+- **旧聊天里的图片打不开了？** 选中那次会话，切到「图片」，通过缩略图认图，点「本地」在资源管理器选中文件。即使原聊天已无法预览，只要本机记录能指向仍在原处的文件，就可以从这里继续用。文件被覆盖时看到的是当前版本。
+- **明明列表里有图，聊天却搜到 0 个结果？** 比如让 Codex 从一批参考图中选图，文件名可能只在工具输出中出现。1.4.1 的「聊天」会在确认零命中后自动尝试同轮提问和最终答复中的短句，跳到那段讨论附近。面板会区分正文和文件名匹配，再点可换词。如果长聊天尚未载入旧消息，先加载那一段再试。轮次依据本地任务记录推算，重复文字、折叠内容和纯目录发现的文件无法保证精确定位。
+- **改名或移动过？** 能识别的附件及绝对路径回复链接会保留旧路径并标为「已缺失」。仍可尝试查找聊天。工具输出中的散落路径可能被忽略，插件不扫描整块硬盘追踪文件。
 
 ## 为什么做这个插件
 
@@ -39,6 +48,9 @@
 - 聊天定位使用桌面端的查找功能，可能落在相邻段落。只出现在后台工具里的文件可能没有可点击的消息链接。点击文件默认在插件内预览，原生查看器取决于聊天里是否有可用链接。
 
 ## English
+
+[Download the Windows ZIP](https://github.com/2901026119sty/codex-session-files/releases/latest), extract it and run **Install.cmd**. After restarting Codex, allow time for sidebar discovery (about 20 seconds in one setup), then reopen **+**. If an old chat preview stops working, **本地** reveals the original file when it still exists. If a filename appeared only in tool output, **聊天** tries text from the same turn after a zero-result search. This can locate the discussion even when no file link is visible. It depends on loaded history and does not recover deleted files.
+
 
 **Codex Session Files** is a community plugin for OpenAI Codex Desktop on Windows. It adds a per-chat file browser to the right sidebar. Use it when you remember the conversation or what an image looked like, but have forgotten the filename or output folder.
 

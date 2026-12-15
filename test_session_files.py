@@ -117,5 +117,37 @@ class Service(unittest.TestCase):
         with patch.object(thumbs,"CACHE",self.db):
             self.assertTrue(thumbs.fetch([])["warning"])
 
+    def test_tool_only_round_lookup(self):
+        from scanner import scan,chat_terms
+        path=self.home/"sample.jpg"
+        path.touch()
+        def emit(kind,**fields):
+            with self.log.open("a",encoding="utf8") as h:
+                print(json.dumps(dict(type="response_item",payload=dict(type=kind,**fields))),file=h)
+        def question():
+            emit("task_started")
+            emit("message",role="user",content=[dict(text="please check this again")])
+        for _ in range(16):question()
+        emit("custom_tool_call_output",output=str(path))
+        c={}
+        row=("id","title",self.log,str(self.home),0)
+        item=scan(row,False,c)[0]
+        self.assertEqual(chat_terms(item,c),(["sample.jpg"],16))
+        emit("message",role="assistant",phase="final_answer",content=[dict(text="第十六轮的独特正文")])
+        item=scan(row,False,c)[0]
+        self.assertEqual(chat_terms(item,c),(["sample.jpg","第十六轮的独特正文"],16))
+        question()
+        scan(row,False,c)
+        self.assertEqual(chat_terms(item,c)[1],16)
+
+    def test_missing_link(self):
+        from scanner import scan
+        txt="[report]("+ (self.home/"moved.pdf").as_posix()+")"
+        self.log.write_text(json.dumps(dict(type="response_item",payload=dict(
+            type="message",role="assistant",content=[dict(text=txt)])))+"\n")
+        item=scan(("id","title",self.log,str(self.home),0),False)[0]
+        self.assertFalse(item["exists"])
+        self.assertEqual(item["chatLabel"],"report")
+
 if __name__=="__main__":
     unittest.main()

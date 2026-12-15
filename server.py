@@ -3,9 +3,9 @@ from pathlib import Path
 from collections import OrderedDict
 import sqlite3
 from importlib.util import find_spec
-from scanner import sessions, scan, IMAGES, DOCS, state_db, protected, HOME
 
-URI = "ui://session-files/panel-v7.html"
+
+URI = "ui://session-files/panel-v8.html"
 MIME = "text/html;profile=mcp-app"
 ROOT = Path(__file__).parent
 cache = OrderedDict()
@@ -24,6 +24,7 @@ def tool(name, title, fields, entry=False):
                            "additionalProperties":False}}
 
 def files(sid, rows, refresh):
+    from scanner import scan, IMAGES, DOCS, HOME
     row = next((r for r in rows if r[0] == sid),None)
     if not row:raise ValueError("D04 会话已移除或归档。请重新选择会话。")
     log = Path(row[2]).resolve()
@@ -49,6 +50,7 @@ def files(sid, rows, refresh):
     return list(cache[sid][1].values())
 
 def call(params):
+    from scanner import sessions, state_db, protected, chat_terms
     args=params.get("arguments") or {}
     sid=args.get("session","")
     if params["name"]=="open_session_files":
@@ -78,10 +80,11 @@ def call(params):
     if protected(p):raise ValueError("F04 受保护的文件无法预览。")
     if args["action"]=="chat":
         import shutil
-        term=item.get('chatLabel') or p.name
-        terms=list(dict.fromkeys([term]+item.get('nearby',[])+[p.name]))
-        if args.get('page')=='1' and len(terms)>1:terms=terms[1:]+terms[:1]
-        result=dict(term=terms[0],turn=item.get('chatTurn'),status='manual',attachment=item.get('attachment',False))
+        terms,turn=chat_terms(item,cache[sid][2])
+        hint=next((x for x in terms if x!=p.name and x!=item.get('chatLabel')),None)
+        offset=int(args.get('page') or 0)%len(terms)
+        terms=terms[offset:]+terms[:offset]
+        result=dict(term=terms[0],turn=turn,status='manual',count=len(terms),next=(offset+1)%len(terms))
         try:
             db=state_db()
             con=sqlite3.connect(db.as_uri()+'?mode=ro',uri=True,timeout=2)
@@ -93,8 +96,12 @@ def call(params):
             status=job.stdout.strip().decode('ascii','ignore')
             state,_,idx=status.partition(':')
             if state in ('wrong','search','empty','unknown'):result['status']=state
-            if idx.isdigit():result['term']=terms[int(idx)]
+            if idx.isdigit() and int(idx)<len(terms) and state!='empty':
+                result.update(term=terms[int(idx)],next=(offset+int(idx)+1)%len(terms))
+            elif state=='empty':
+                result['term']=hint or terms[0]
         except Exception:pass
+        result['context']=result['term']!=p.name and (item.get('attachment') or result['term']!=item.get('chatLabel'))
         return result
     if not p.is_file():raise ValueError("F01 文件已移动或删除。请检查原目录，或在聊天中重新下载。")
     action=args["action"]
@@ -119,7 +126,7 @@ def call(params):
 def handle(method,p):
     if method=="initialize":
         return {"protocolVersion":p.get("protocolVersion","2025-06-18"),"capabilities":{"tools":{},"resources":{}},
-                "serverInfo":{"name":"session-files","version":"1.4.0"}}
+                "serverInfo":{"name":"session-files","version":"1.4.1"}}
     if method=="ping":return {}
     if method=="tools/list":
         return {"tools":[tool("session_files","会话文件",["session","refresh"],True),

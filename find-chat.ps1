@@ -1,4 +1,9 @@
-﻿Add-Type 'using System;using System.Runtime.InteropServices; public class FrontWin{[DllImport("user32.dll")]public static extern IntPtr GetForegroundWindow();}'
+﻿function Get-MatchState($labels){
+ if($labels -match '(?<!\d)[1-9]\d*\s*个结果|共\s*[1-9]\d*\s*个结果|\d+\s*(?:of|/)\s*[1-9]\d*'){return 'search'}
+ if($labels -notmatch '没有结果|未找到|无结果|没有找到|0\s*个结果|no (results|matches)|0\s*(?:of|/)\s*0'){return 'unknown'}
+ return 'empty'
+}
+Add-Type 'using System;using System.Runtime.InteropServices; public class FrontWin{[DllImport("user32.dll")]public static extern IntPtr GetForegroundWindow();}'
 $ErrorActionPreference='Stop'
 $argData=[Console]::ReadLine() | ConvertFrom-Json
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
@@ -44,16 +49,18 @@ $f.SetFocus()
 $value=$f.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
 for($n=0;$n -lt $argData.terms.Count;$n++){
  if([FrontWin]::GetForegroundWindow() -ne $h){'wrong';exit}
+ if(!(Test-Chat)){'wrong';exit}
+ if($n -gt 0 -and $value.Current.Value -ne $argData.terms[$n-1]){'manual';exit}
  $term=$argData.terms[$n]
  $value.SetValue($term)
- Start-Sleep -Milliseconds 650
+ Start-Sleep -Milliseconds 950
  $f=Get-SearchBox
  if(!$f -or [FrontWin]::GetForegroundWindow() -ne $h){'manual';exit}
  $value=$f.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
  if($value.Current.Value -ne $term){'manual';exit}
  $par=[System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($f)
  $labels=($par.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object {$_.Current.Name}) -join '|'
- if($labels -match '共\s*[1-9]\d*\s*个结果|\d+\s*(?:of|/)\s*[1-9]\d*'){"search:$n";exit}
- if($labels -notmatch '没有结果|未找到|无结果|没有找到|0\s*个结果|no (results|matches)|0\s*(?:of|/)\s*0'){"unknown:$n";exit}
+ $state=Get-MatchState $labels
+ if($state -ne 'empty'){"${state}:$n";exit}
 }
 "empty:$($n-1)"
