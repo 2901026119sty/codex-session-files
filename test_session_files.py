@@ -46,6 +46,16 @@ class Service(unittest.TestCase):
         return json.dumps(dict(type="response_item",payload=dict(type="message",role="assistant",
              content=[dict(text="[demo](./"+file+")")])))+"\n"
 
+    def test_metric_svg(self):
+        from importlib.util import find_spec
+        if not (find_spec("PIL") and find_spec("resvg_py")):
+            self.skipTest("optional SVG dependencies")
+        from viewer import preview
+        f=self.home/"metric.svg"
+        f.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="540mm" height="494mm" viewBox="0 0 540 494"><rect width="100" height="100"/></svg>')
+        for small in (True,False):
+            self.assertTrue(preview(f,{"ext":"svg"},small)["src"].startswith("data:image/webp;"))
+
     def test_visibility(self):
         tools=self.rpc("tools/list")["tools"]
         self.assertEqual([t["name"] for t in tools if "model" in t["_meta"]["ui"]["visibility"]],["open_session_files"])

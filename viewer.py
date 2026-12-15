@@ -57,7 +57,7 @@ def preview(path, item, small=False, page=0):
         raw = path.read_text(encoding='utf-8-sig')
         if re.search(r'<!DOCTYPE|<!ENTITY|(?:href\s*=\s*["\x27]|url\(\s*["\x27]?)(?!#|data:)',raw,re.I):
             raise ValueError('含外部引用的 SVG 请定位原文件查看')
-        data = resvg_py.svg_to_bytes(svg_string=raw,width=limit,height=limit)
+        data = resvg_py.svg_to_bytes(svg_string=raw,width=limit,height=limit,dpi=96)
         with Image.open(io.BytesIO(data)) as img:
             return image_result(img,small)
     if item['image']:
