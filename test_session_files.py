@@ -149,5 +149,41 @@ class Service(unittest.TestCase):
         self.assertFalse(item["exists"])
         self.assertEqual(item["chatLabel"],"report")
 
+    def test_cmd_fallback(self):
+        for name, mode in [('Install.cmd',''),('Uninstall.cmd',' --remove')]:
+            lines=[line.strip() for line in (ROOT/name).read_text("utf8").splitlines()
+                   if ' -B setup_windows.py' in line]
+            self.assertEqual(len(lines),2)
+            self.assertTrue(all(line.endswith("setup_windows.py"+mode) for line in lines))
+
+    def test_uninstall_cache(self):
+        import setup_windows as setup
+        from unittest.mock import patch
+        base=self.home/"CodexSessionFiles"
+        dest=base/"library/plugins/session-files"
+        home=self.home/"codex"
+        roots=[dest,base/"previous-0123abcd",home/"plugins/cache"/setup.MARKET/"session-files/1.4.1.1"]
+        for root in roots:
+            cache=root/"thumbnails"
+            cache.mkdir(parents=True)
+            for name in ['a'*64+'.webp','b'*64+'.123.tmp','original.webp','notes.txt']:
+                (cache/name).touch()
+        outside=base/"previous-other/thumbnails"/('a'*64+'.webp')
+        outside.parent.mkdir(parents=True)
+        outside.touch()
+        with patch.multiple(setup,BASE=base,DEST=dest,HOME=home), patch.object(
+                setup,'find_cli',return_value='dummy'), patch.object(setup,'settings',
+                return_value={'plugins':{setup.ID:{}}}),patch.object(setup,'run') as run,patch.object(
+                sys,'argv',['setup_windows.py','--remove']):
+            run.return_value.returncode=1
+            with self.assertRaisesRegex(ValueError,'U01'):setup.main()
+            self.assertTrue((dest/"thumbnails"/('a'*64+'.webp')).exists())
+            run.return_value.returncode=0
+            setup.main()
+            setup.main()
+        self.assertTrue(outside.exists())
+        for root in roots:
+            self.assertEqual({f.name for f in (root/"thumbnails").iterdir()},{'original.webp','notes.txt'})
+
 if __name__=="__main__":
     unittest.main()

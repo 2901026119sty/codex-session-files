@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -157,6 +158,44 @@ def settings():
         raise ValueError("C02 无法读取 Codex 配置。请检查配置目录和 config.toml 格式。") from exc
 
 
+def clear_thumbnails():
+    # Only files created by thumbs.py, including interrupted writes.
+    versions = HOME/"plugins/cache"/MARKET/"session-files"
+    roots = [(BASE, DEST)]
+    failed = False
+    for base, parent, pattern in [(BASE, BASE, r"previous-[0-9a-f]{8}"),
+                                  (HOME, versions, r"\d+(?:\.\d+){2,3}")]:
+        try:
+            if parent.resolve() != base.parent.resolve()/parent.relative_to(base.parent):
+                failed = True
+                continue
+            if parent.exists():
+                roots.extend((base, child) for child in parent.iterdir()
+                             if re.fullmatch(pattern, child.name))
+        except (OSError, RuntimeError):
+            failed = True
+    for base, root in roots:
+        cache = root/"thumbnails"
+        try:
+            if not cache.is_dir():
+                continue
+            if cache.resolve() != base.parent.resolve()/cache.relative_to(base.parent):
+                failed = True
+                continue
+            for entry in cache.iterdir():
+                if re.fullmatch(r"[0-9a-f]{64}\.(?:webp|[0-9]+\.tmp)", entry.name):
+                    try:
+                        if entry.is_file() and not entry.is_symlink():
+                            entry.unlink(missing_ok=True)
+                    except OSError:
+                        failed = True
+        except (OSError, RuntimeError):
+            failed = True
+    if failed:
+        raise ValueError("U04 已解除注册，部分缩略图未清理。请完全退出 Codex，检查缓存目录权限或链接后重新运行 Uninstall.cmd。")
+    print("已清理插件缩略图缓存。")
+
+
 def main():
     print("[1/4] 正在检测 Codex 和现有插件…",flush=True)
     cli = find_cli()
@@ -178,6 +217,7 @@ def main():
             raise ValueError("U01 移除失败。请关闭 Codex 后重试。")
         if market and run([cli,"plugin","marketplace","remove",MARKET]).returncode:
             raise ValueError("U02 无法移除市场。请检查 codex plugin marketplace list。")
+        clear_thumbnails()
         print("已解除本安装器的市场与插件注册。重启桌面端后可按需手动删除",BASE)
         return
     if any(k.startswith("session-files@") and k!=ID and v.get("enabled") for k,v in entries.items()):

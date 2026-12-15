@@ -63,7 +63,7 @@ function error(e){
 $('#again').onclick=()=>load(pick.value,true)
 $('#hide').onclick=()=>help.hidden=true
 $('#details').onclick=async()=>{
- const text='Session Files 1.4.1 | '+help.querySelector('strong').textContent+' | '+help.querySelector('span').textContent
+ const text='Session Files 1.4.1.1 | '+help.querySelector('strong').textContent+' | '+help.querySelector('span').textContent
  try{await navigator.clipboard.writeText(text);$('#details').textContent='已复制'}
  catch{const range=document.createRange();range.selectNodeContents(help.querySelector('span'));getSelection().removeAllRanges();getSelection().addRange(range);$('#details').textContent='按 Ctrl+C 复制'}
 }
@@ -238,7 +238,7 @@ document.addEventListener('visibilitychange',()=>{
  if(!document.hidden&&sid&&reader.hidden)load(sid,false)
 })
 $('#refresh').onclick=()=>load(pick.value,true)
-send('ui/initialize',{protocolVersion:'2026-01-26',appInfo:{name:'session-files',version:'1.4.1'},appCapabilities:{}}).then(()=>{
+send('ui/initialize',{protocolVersion:'2026-01-26',appInfo:{name:'session-files',version:'1.4.1.1'},appCapabilities:{}}).then(()=>{
  send('ui/notifications/initialized',{},true)
  setTimeout(()=>{if(!pick.options.length)load('')},800)
 }).catch(error)

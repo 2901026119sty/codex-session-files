@@ -126,7 +126,7 @@ def call(params):
 def handle(method,p):
     if method=="initialize":
         return {"protocolVersion":p.get("protocolVersion","2025-06-18"),"capabilities":{"tools":{},"resources":{}},
-                "serverInfo":{"name":"session-files","version":"1.4.1"}}
+                "serverInfo":{"name":"session-files","version":"1.4.1.1"}}
     if method=="ping":return {}
     if method=="tools/list":
         return {"tools":[tool("session_files","会话文件",["session","refresh"],True),

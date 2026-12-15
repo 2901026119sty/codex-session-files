@@ -76,7 +76,7 @@ Requires local Codex session history and a desktop build with MCP Apps sidebar s
 2. 下载此版本 ZIP，完整解压到普通用户可访问的目录。确认来源后，双击 **Install.cmd**。请勿在 ZIP 预览窗口内运行，也不需要管理员权限。
 3. 安装器检测 Codex 命令行，在当前用户的 `%LOCALAPPDATA%\CodexSessionFiles` 创建虚拟环境、生成本机配置并注册本地插件市场。首次下载预览组件需要访问 PyPI。只在显示安装完成后继续。
 4. 保存工作，完全退出桌面端（含托盘）并重启。在右侧栏点 **＋ → 会话文件**，选择本地会话。
-5. 更新或修复时解压新版并重新运行 **Install.cmd**。双击 **Uninstall.cmd** 解除本安装器管理的插件与市场注册。退出桌面端后可手动删除上述安装目录，包括缓存和 previous-* 旧版副本。请勿删除 .codex 目录。
+5. 更新或修复时解压新版并重新运行 **Install.cmd**。完全退出 Codex 后双击 **Uninstall.cmd**，解除本安装器管理的插件与市场注册并清理缩略图缓存（含旧版备份中的缓存）。原图保留。其余安装文件可按需手动删除。请勿删除 .codex 目录。
 
 ### 没有 Codex CLI 怎么办？
 
@@ -104,7 +104,7 @@ Requires local Codex session history and a desktop build with MCP Apps sidebar s
 
 ## 数据与权限
 
-面板可能显示不同会话的标题、路径、消息片段及项目外的文件。常见敏感文件名默认过滤，无法覆盖所有私密信息。只在受信任的环境中使用，不要预览来源不明的文件。缩略图在安装副本 thumbnails 中，删除源文件后缓存仍可能存在。退出应用后可清理缓存。
+面板可能显示不同会话的标题、路径、消息片段及项目外的文件。常见敏感文件名默认过滤，无法覆盖所有私密信息。只在受信任的环境中使用，不要预览来源不明的文件。缩略图在安装副本 thumbnails 中，删除源文件后缓存仍可能存在。从 1.4.1.1 起，运行新版 Uninstall.cmd 成功卸载时会自动清理缩略图。
 
 插件通过本机 stdio MCP 工作，不主动发送请求给模型。仅 open_session_files 声明为模型可见，列表和预览使用 app-only 工具。宿主决定工具加载与上下文开销。
 

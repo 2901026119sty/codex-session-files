@@ -12,7 +12,7 @@ for %%V in (3.13 3.12 3.11 3.14) do (
 )
 python -c "import sys;sys.exit(0 if (3,11)<=sys.version_info[:2]<=(3,14) and sys.maxsize>2**32 else 1)" >nul 2>nul
 if errorlevel 1 goto missing
-python -X utf8 -B setup_windows.py MODE
+python -X utf8 -B setup_windows.py --remove
 :done
 set "rc=%errorlevel%"
 if not defined SESSION_FILES_NO_PAUSE pause
