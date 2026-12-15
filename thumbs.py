@@ -23,11 +23,14 @@ def generate(batch):
                 f.unlink(missing_ok=True)
         except OSError:pass
     try:
-        subprocess.run([sys.executable,'-B',str(ROOT/'thumbs.py')],input=json.dumps(batch).encode(),stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=18,creationflags=subprocess.CREATE_NO_WINDOW)
-    except (OSError,subprocess.TimeoutExpired):pass
+        result=subprocess.run([sys.executable,'-B',str(ROOT/'thumbs.py')],input=json.dumps(batch).encode(),stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=18,creationflags=subprocess.CREATE_NO_WINDOW)
+        return result.returncode==0
+    except (OSError,subprocess.TimeoutExpired):return False
 
 def fetch(items):
-    ready={};waiting=[];batch=[]
+    ready={};waiting=[];batch=[];warning=''
+    try:CACHE.mkdir(exist_ok=True)
+    except OSError:return dict(ready={},waiting=[],warning='无法建立缓存目录。请检查插件目录写入权限和磁盘空间。')
     for item in items:
         try:
             path=Path(item['path'])
@@ -40,7 +43,9 @@ def fetch(items):
                     pending.pop(k,None)
                     continue
             if k in pending and pending[k].done():
-                pending.pop(k,None)
+                job=pending.pop(k,None)
+                if job.exception() or job.result() is False:
+                    warning='写入或生成失败。请检查磁盘空间、目录权限和预览依赖。'
                 continue
             if k not in pending:
                 batch.append((str(path),item['ext'],k))
@@ -52,10 +57,11 @@ def fetch(items):
     if len(pending)>128:
         for k,f in list(pending.items()):
             if f.done():pending.pop(k,None)
-    return dict(ready=ready,waiting=waiting)
+    return dict(ready=ready,waiting=waiting,warning=warning)
 
 if __name__=='__main__':
     from viewer import preview
+    failed=False
     for name,ext,k in json.load(sys.stdin.buffer):
         tmp=CACHE/(k+'.'+str(os.getpid())+'.tmp')
         try:
@@ -64,7 +70,10 @@ if __name__=='__main__':
             if key(path)!=k:continue
             tmp.write_bytes(base64.b64decode(data['src'].split(',',1)[1]))
             tmp.replace(CACHE/(k+'.webp'))
+        except OSError:failed=True
         except Exception:pass
         finally:
             try:tmp.unlink(missing_ok=True)
             except OSError:pass
+
+    if failed:sys.exit(1)

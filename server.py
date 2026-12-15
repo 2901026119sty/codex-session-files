@@ -1,10 +1,11 @@
-import sys, json, os, io, base64, hashlib, subprocess
+import sys, json, os, hashlib, subprocess
 from pathlib import Path
 from collections import OrderedDict
-from PIL import Image, ImageOps
-from scanner import sessions, scan, IMAGES, DOCS, uuid, HOME
+import sqlite3
+from importlib.util import find_spec
+from scanner import sessions, scan, IMAGES, DOCS, state_db, protected, HOME
 
-URI = "ui://session-files/panel-v6.html"
+URI = "ui://session-files/panel-v7.html"
 MIME = "text/html;profile=mcp-app"
 ROOT = Path(__file__).parent
 cache = OrderedDict()
@@ -23,20 +24,26 @@ def tool(name, title, fields, entry=False):
                            "additionalProperties":False}}
 
 def files(sid, rows, refresh):
-    row = next(r for r in rows if r[0] == sid)
+    row = next((r for r in rows if r[0] == sid),None)
+    if not row:raise ValueError("D04 会话已移除或归档。请重新选择会话。")
     log = Path(row[2]).resolve()
     if not log.is_relative_to(HOME.resolve()) or log.suffix != ".jsonl":
         raise ValueError("会话记录不在支持的本地目录中")
-    stamp = log.stat().st_mtime_ns
+    if not log.is_file():raise ValueError("D05 本地日志已移动或缺失。请打开原聊天后刷新，或换一个会话。")
+    info=log.stat()
+    stamp=(info.st_mtime_ns,info.st_size)
     if refresh or sid not in cache or cache[sid][0] != stamp:
-        items = scan(row, sum(r[3].lower()==row[3].lower() for r in rows)==1)
+        # Manual refresh rebuilds the index. Use the checkpoint only for append-only growth.
+        previous=cache.get(sid)
+        cursor=previous[2] if previous and not refresh and stamp[1]>previous[0][1] else {}
+        items = scan(row, sum(r[3].lower()==row[3].lower() for r in rows)==1,cursor)
         mapping = {}
         for r in items:
             r["id"] = hashlib.sha256((sid+'|'+os.path.normcase(r['path'])).encode('utf8','replace')).hexdigest()[:32]
             r["front"] = r["ext"] in IMAGES | DOCS
             r["image"] = r["ext"] in IMAGES or r['ext']=='svg'
             mapping[r["id"]] = r
-        cache[sid] = stamp,mapping
+        cache[sid] = stamp,mapping,cursor
         if len(cache)>10:cache.popitem(last=False)
     cache.move_to_end(sid)
     return list(cache[sid][1].values())
@@ -53,7 +60,8 @@ def call(params):
             hints=[meta.get(k,"") for k in ("threadId","openai/threadId","openai/conversationId","codex/threadId")]
             hints.append(os.getenv("CODEX_THREAD_ID",""))
             sid=next((r[0] for r in rows if r[0] in hints),"")
-        return {"sessions":[[r[0],r[1],r[4]] for r in rows],"sid":sid,
+        return {"missing":[name for name in ("PIL","pypdfium2","resvg_py","openpyxl") if not find_spec(name)],
+                "sessions":[[r[0],r[1],r[4]] for r in rows],"sid":sid,
                 "files":files(sid,rows,args.get("refresh")=="yes") if sid else []}
     if params["name"]!="session_file_action":raise ValueError("未知操作")
     if args["action"]=="thumbnails":
@@ -61,20 +69,21 @@ def call(params):
         ids=args["id"].split(",")[:12]
         if sid not in cache or any(k not in cache[sid][1] for k in ids):files(sid,sessions(),True)
         records=cache[sid][1]
-        return fetch([records[k] for k in ids if k in records and records[k]["image"]])
+        return fetch([records[k] for k in ids if k in records and records[k]["image"] and not protected(records[k]["path"])])
     if sid not in cache or args["id"] not in cache[sid][1]:
         files(sid,sessions(),True)
     item=cache[sid][1].get(args["id"])
-    if not item:raise ValueError("文件记录已变更，请刷新")
+    if not item:raise ValueError("F01 文件记录已变更，请刷新")
     p=Path(item["path"])
+    if protected(p):raise ValueError("F04 受保护的文件无法预览。")
     if args["action"]=="chat":
-        import sqlite3,shutil
+        import shutil
         term=item.get('chatLabel') or p.name
         terms=list(dict.fromkeys([term]+item.get('nearby',[])+[p.name]))
         if args.get('page')=='1' and len(terms)>1:terms=terms[1:]+terms[:1]
         result=dict(term=terms[0],turn=item.get('chatTurn'),status='manual',attachment=item.get('attachment',False))
         try:
-            db=max(HOME.glob('state_*.sqlite'),key=lambda p:p.stat().st_mtime)
+            db=state_db()
             con=sqlite3.connect(db.as_uri()+'?mode=ro',uri=True,timeout=2)
             try:
                 row=con.execute("select name from threads where id=? and archived=0",(sid,)).fetchone()
@@ -87,15 +96,18 @@ def call(params):
             if idx.isdigit():result['term']=terms[int(idx)]
         except Exception:pass
         return result
-    if not p.is_file():raise ValueError("文件已移动或删除")
+    if not p.is_file():raise ValueError("F01 文件已移动或删除。请检查原目录，或在聊天中重新下载。")
     action=args["action"]
     if action in ("thumbnail","preview","open"):
+        required = {'pdf':['PIL','pypdfium2'],'svg':['PIL','resvg_py'],'xlsx':['openpyxl']}.get(item['ext'],['PIL'] if item['image'] else [])
+        if any(not find_spec(module) for module in required):
+            raise ValueError('P02 此预览需要额外组件。请联网重新运行 Install.cmd 并重启桌面端。')
         payload=json.dumps([str(p),item,action=="thumbnail",max(0,int(args.get("page","0")))]).encode("ascii")
         if item["image"] or item["ext"] in ("pdf","xlsx","pptx","docx"):
             job=subprocess.run([sys.executable,"-B",str(ROOT/"viewer.py")],input=payload+b"\n",stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=12,creationflags=subprocess.CREATE_NO_WINDOW)
             if job.returncode or not job.stdout:raise ValueError("预览失败，请稍后刷新")
             data=json.loads(job.stdout)
-            if data.get("error"):raise ValueError("文件可能正在保存、受保护或无法解码，请稍后刷新")
+            if data.get("error"):raise ValueError(data["error"])
             return data
         from viewer import preview
         return preview(p,item,False,0)
@@ -107,7 +119,7 @@ def call(params):
 def handle(method,p):
     if method=="initialize":
         return {"protocolVersion":p.get("protocolVersion","2025-06-18"),"capabilities":{"tools":{},"resources":{}},
-                "serverInfo":{"name":"session-files","version":"1.3.1"}}
+                "serverInfo":{"name":"session-files","version":"1.4.0"}}
     if method=="ping":return {}
     if method=="tools/list":
         return {"tools":[tool("session_files","会话文件",["session","refresh"],True),
@@ -120,7 +132,12 @@ def handle(method,p):
     if method=="tools/call":
         try:return {"content":[],"structuredContent":call(p)}
         except Exception as err:
-            return {"isError":True,"content":[{"type":"text","text":str(err) if isinstance(err,ValueError) else "无法读取，请刷新或重新选择会话"}]}
+            msg="F01 无法读取。请刷新列表，确认原文件仍在本机。"
+            if type(err) is ValueError:msg=str(err)
+            elif isinstance(err,PermissionError):msg="F02 访问被拒绝。请检查文件权限或占用状态。"
+            elif isinstance(err,subprocess.TimeoutExpired):msg="F05 预览或定位超时。请稍后重试，或点击「本地」。"
+            elif isinstance(err,sqlite3.Error):msg="D03 索引无法访问。请稍后刷新，检查 CODEX_HOME。"
+            return {"isError":True,"content":[{"type":"text","text":msg}]}
     raise ValueError("Unknown method")
 
 for line in sys.stdin:
@@ -131,4 +148,3 @@ for line in sys.stdin:
     except Exception:
         response={"jsonrpc":"2.0","id":req.get("id") if "req" in globals() else None,"error":{"code":-32601,"message":"Invalid request"}}
     print(json.dumps(response,ensure_ascii=True),flush=True)
-

@@ -4,7 +4,7 @@ $argData=[Console]::ReadLine() | ConvertFrom-Json
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 $u=[System.Windows.Automation.AutomationElement]
 $h=[FrontWin]::GetForegroundWindow()
-if(!(Get-Process ChatGPT | Where-Object {$_.MainWindowHandle -eq $h})){'wrong';exit}
+if(!(Get-Process -Name ChatGPT,Codex -ErrorAction SilentlyContinue | Where-Object {$_.MainWindowHandle -eq $h})){'wrong';exit}
 $w=$u::FromHandle($h)
 $ct=[System.Windows.Automation.ControlType]
 function Find-Control($type){$w.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.PropertyCondition]::new($u::ControlTypeProperty,$type))}

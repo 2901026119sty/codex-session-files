@@ -11,7 +11,9 @@ article button:not(.name){flex:none;padding:4px 2px}article button{font-size:12p
 
 [hidden]{display:none!important}#reader{display:flex;flex-direction:column;min-height:0;flex:1}#reader b{flex:1}#paper{flex:1;overflow:auto;padding:12px;display:block}#paper img{display:block;width:100%;height:auto;cursor:zoom-in}#paper img.large{width:190%;cursor:zoom-out}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.8 system-ui;user-select:text;margin:0}#nav{justify-content:center;padding:10px}#reader small{white-space:normal}.icon{cursor:pointer}main{min-height:0}body{min-height:280px}
 #tabs{padding:5px;border-bottom:1px solid var(--line)}#tabs button{white-space:nowrap}#tab{flex:1;overflow:hidden;text-overflow:ellipsis}
-</style><div id="tabs" hidden><button id="filesTab">文件列表</button><button id="tab"></button><button id="dismiss" title="关闭预览">×</button></div><header><div><h2>会话文件</h2><button id="refresh">刷新</button></div><select id="session" aria-label="选择会话"></select><input type="search" id="query" placeholder="搜索文件名、路径或扩展名"><nav></nav><div id="status">正在连接本机…</div></header><main></main>
+#help{margin-top:9px;padding:10px 12px;border-radius:9px;background:var(--soft);font-size:12px;line-height:1.65;overflow-wrap:anywhere;border-left:3px solid var(--accent)}#help strong{display:block;font-size:13px}#help button{margin:7px 6px 0 0;padding:4px 8px}
+#status{overflow-wrap:anywhere}header{max-height:72vh;overflow:auto}#reader header{max-height:40vh}
+</style><div id="tabs" hidden><button id="filesTab">文件列表</button><button id="tab"></button><button id="dismiss" title="关闭预览">×</button></div><header><div><h2>会话文件</h2><button id="refresh">刷新</button></div><select id="session" aria-label="选择会话"></select><input type="search" id="query" placeholder="搜索文件名、路径或扩展名"><nav></nav><section id="help" hidden role="status"><strong></strong><span></span><br><button id="again">重试</button><button id="details">复制报告</button><button id="hide">收起</button></section><div id="status">正在连接本机…</div></header><main></main>
 <section id="reader" hidden><header><div><button id="back">‹ 文件</button><b id="filename"></b><button id="where">定位</button></div><small id="note"></small></header><section id="paper"></section><div id="nav" hidden><button id="prev">上一页</button><span id="number"></span><button id="next">下一页</button></div></section>
 <script>
 const $=s=>document.querySelector(s), list=$('main'), pick=$('#session'), statusLine=$('#status')
@@ -36,23 +38,50 @@ async function call(name,args){
      break
    }catch(e){
      if(!/transport closed|connection closed|连接超时|disconnected/i.test(e.message))throw e
-     if(attempt===2)throw Error('本地连接已关闭，请关闭此标签并从 ＋ 重新打开')
+     if(args.action==="chat"||args.action==="reveal"||attempt===2)throw Error('本地连接已关闭，请关闭此标签并从 ＋ 重新打开')
      await new Promise(resolve=>setTimeout(resolve,600*(attempt+1)))
    }
  }
  if(r.isError)throw Error(r.content?.[0]?.text||'读取失败')
  return r.structuredContent
 }
-function error(e){statusLine.textContent=e.message}
+const help=$('#help')
+function guide(title,message){
+ help.hidden=false
+ help.querySelector('strong').textContent=title
+ help.querySelector('span').textContent=message
+ $('#details').textContent='复制报告'
+}
+function error(e){
+ const message=e.message||''
+ const safe=/^[CDFPI][0-9]{2} /.test(message)?message:
+   /关闭|超时|timeout|transport|connect/i.test(message)?'C08 请关闭面板，从右栏 ＋ 重新打开。仍无响应时请完全退出桌面端并重新运行 Install.cmd。':
+   'F01 请点重试。仍然失败时重新选择会话，或检查本机 Codex 版本。'
+ guide('需要处理 · '+safe.slice(0,3),safe.slice(4))
+ statusLine.textContent=files.length?'暂时保留上次读取的列表':'尚未读取文件'
+}
+$('#again').onclick=()=>load(pick.value,true)
+$('#hide').onclick=()=>help.hidden=true
+$('#details').onclick=async()=>{
+ const text='Session Files 1.4.0 | '+help.querySelector('strong').textContent+' | '+help.querySelector('span').textContent
+ try{await navigator.clipboard.writeText(text);$('#details').textContent='已复制'}
+ catch{const range=document.createRange();range.selectNodeContents(help.querySelector('span'));getSelection().removeAllRanges();getSelection().addRange(range);$('#details').textContent='按 Ctrl+C 复制'}
+}
+let missing=[]
 window.addEventListener('message',e=>{
  if(e.source!==parent||e.data?.jsonrpc!=='2.0')return
  const m=e.data, job=pending.get(m.id)
  if(job){clearTimeout(job.timer);pending.delete(m.id);if(m.error)job.reject(Error(m.error.message));else job.resolve(m.result)}
  if(m.method==='ui/notifications/tool-result' && m.params?.structuredContent?.sessions && !sid)apply(m.params.structuredContent)
+ if(m.method==='ui/notifications/tool-result' && m.params?.isError)error(Error(m.params.content?.[0]?.text||''))
  if(m.method==='ui/resource-teardown')parent.postMessage({jsonrpc:'2.0',id:m.id,result:{}},'*')
 })
 function apply(data){
  generation++;memory.clear()
+ missing=data.missing||[]
+ help.hidden=true
+ if(!data.sessions.length)guide('还没有可用的本地会话','请先在桌面端创建一条本地对话，回来后点击重试。')
+ else if(missing.length)guide('基础模式 · P02','未找到 '+missing.join('、')+'。列表和文本预览仍可用。联网重新运行 Install.cmd，再重启桌面端。')
  pick.replaceChildren(new Option('选择本地 Codex 会话…',''))
  for(const [id,title,date] of data.sessions)pick.add(new Option(title+' · '+date,id))
  sid=pick.value=data.sid||''
@@ -100,7 +129,7 @@ async function preview(r,index=0){
    $('#number').textContent=(index+1)+' / '+d.pages
    $('#prev').disabled=index===0
    $('#next').disabled=index+1>=d.pages
- }catch(e){if(token===ticket)$('#note').textContent=e.message}
+ }catch(e){if(token===ticket){$('#note').textContent=e.message; const retry=element('button','','重新预览');retry.onclick=()=>preview(r,index);paper.append(retry)}}
 }
 $('#where').onclick=()=>action(current,'reveal').catch(e=>$('#note').textContent=e.message)
 $('#prev').onclick=()=>preview(current,page-1)
@@ -134,6 +163,7 @@ async function pump(){
  try{
    const d=await action({id:boxes.map(b=>b.record.id).join(',')},'thumbnails')
    if(epoch!==generation)return
+   if(d.warning)guide('缩略图缓存 · F06',d.warning)
    const retry=[]
    for(const box of boxes){
      const key=box.record.id,src=d.ready[key]
@@ -141,7 +171,7 @@ async function pump(){
        memory.set(key,src)
        if(memory.size>300)memory.delete(memory.keys().next().value)
        if(box.isConnected)paint(box,src)
-     }else if(d.waiting.includes(key)&&box.isConnected){
+     }else if(d.waiting.includes(key)&&box.isConnected&&(box.tries=(box.tries||0)+1)<65){
        retry.push(box)
      }
    }
@@ -193,19 +223,20 @@ function draw(){
     catch{const field=element('input','','');field.value=r.path;field.readOnly=true;row.after(field);field.select();field.onblur=()=>field.remove()}
    }
    row.append(icon,name,chat,locate,copy);list.append(row)
-   if(r.image&&r.exists){icon.record=r;images.observe(icon)}
+   if(r.image&&r.exists&&!missing.includes('PIL')&&!(r.ext==='svg'&&missing.includes('resvg_py'))){icon.record=r;images.observe(icon)}
  }
 }
 for(const label of ['全部','前端','后端','改动过','图片','文档']){
  const button=element('button','',label);button.onclick=()=>{filter=label;draw()};$('nav').append(button)
 }
 pick.onchange=()=>{$('#dismiss').click();sid=pick.value;files=[];$('#query').value='';draw();load(sid)}
-$('#query').oninput=draw
+let debounce
+$('#query').oninput=()=>{clearTimeout(debounce);debounce=setTimeout(draw,100)}
 document.addEventListener('visibilitychange',()=>{
- if(!document.hidden&&sid&&reader.hidden)load(sid,true)
+ if(!document.hidden&&sid&&reader.hidden)load(sid,false)
 })
 $('#refresh').onclick=()=>load(pick.value,true)
-send('ui/initialize',{protocolVersion:'2026-01-26',appInfo:{name:'session-files',version:'1.3.1'},appCapabilities:{}}).then(()=>{
+send('ui/initialize',{protocolVersion:'2026-01-26',appInfo:{name:'session-files',version:'1.4.0'},appCapabilities:{}}).then(()=>{
  send('ui/notifications/initialized',{},true)
  setTimeout(()=>{if(!pick.options.length)load('')},800)
 }).catch(error)

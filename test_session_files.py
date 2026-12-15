@@ -1,0 +1,111 @@
+"""Run with python -B -m unittest. No access to real conversations or settings."""
+import json
+import os
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT=Path(__file__).resolve().parent
+
+class Service(unittest.TestCase):
+    def setUp(self):
+        temp=tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.home=Path(temp.name)
+        self.log=self.home/"chat.jsonl"
+        self.db=self.home/"state_1.sqlite"
+        self.con=sqlite3.connect(self.db)
+        self.addCleanup(self.con.close)
+        self.p=subprocess.Popen([sys.executable,"-S","-B",ROOT/"server.py"],
+                env=dict(os.environ,CODEX_HOME=str(self.home)),stdin=subprocess.PIPE,stdout=subprocess.PIPE)
+        self.addCleanup(self.close)
+
+    def close(self):
+        self.p.stdin.close()
+        self.p.wait(10)
+        self.p.stdout.close()
+
+    def rpc(self,method,**params):
+        self.p.stdin.write((json.dumps(dict(jsonrpc="2.0",id=1,method=method,params=params))+"\n").encode())
+        self.p.stdin.flush()
+        return json.loads(self.p.stdout.readline())["result"]
+
+    def call(self,name="session_files",**args):
+        return self.rpc("tools/call",name=name,arguments=args)
+
+    def init_db(self):
+        self.con.execute("create table threads(id,rollout_path,cwd)")
+        self.con.execute("insert into threads values('test',?,?)",(str(self.log),str(self.home)))
+        self.con.commit()
+
+    def message(self,file):
+        (self.home/file).write_text("demo",encoding="utf8")
+        return json.dumps(dict(type="response_item",payload=dict(type="message",role="assistant",
+             content=[dict(text="[demo](./"+file+")")])))+"\n"
+
+    def test_visibility(self):
+        tools=self.rpc("tools/list")["tools"]
+        self.assertEqual([t["name"] for t in tools if "model" in t["_meta"]["ui"]["visibility"]],["open_session_files"])
+        self.assertEqual(self.call("open_session_files")["structuredContent"],{"ready":True})
+
+    def test_no_database(self):
+        self.con.close()
+        self.db.rename(self.home/"backup.sqlite")
+        self.assertIn("D01", self.call()["content"][0]["text"])
+
+    def test_installer_conflicts(self):
+        from unittest.mock import patch
+        import setup_windows as setup
+        with patch.object(setup, "find_cli", return_value="dummy"), patch.object(setup,"settings",return_value={
+              "plugins":{"session-files@other":{"enabled":True}}}):
+            with self.assertRaisesRegex(ValueError,"C07"):
+                setup.main()
+
+    def test_no_cli(self):
+        from unittest.mock import patch
+        import setup_windows as setup
+        with patch.object(setup, "find_cli", return_value=None), patch.object(setup,"DEST",self.home/"plugin"), patch.object(setup,"install") as install:
+            with self.assertRaises(SystemExit) as result:
+                setup.main()
+            self.assertEqual(result.exception.code,2)
+            install.assert_called_once_with(None)
+
+    def test_guidance(self):
+        self.assertIn("D02",self.call()["content"][0]["text"])
+        self.init_db()
+        self.assertIn("D05",self.call(session="test")["content"][0]["text"])
+        self.assertIn("D04",self.call(session="unknown")["content"][0]["text"])
+
+    def test_append_and_basic_mode(self):
+        self.init_db()
+        self.log.write_text(self.message("稿件.md")+self.message(".env.local")+self.message("auth.json")+
+                            '{"type":"response_item","payload":null}'+"\n", encoding="utf8")
+        def rows():
+            return self.call(session="test")["structuredContent"]["files"]
+        a=rows()
+        self.assertEqual(len(a),1)
+        def read(row):
+            return self.call("session_file_action",session="test",action="preview",id=row["id"])
+        self.assertEqual(read(a[0])["structuredContent"]["text"],"demo")
+        fragment=self.message("demo.png")
+        with self.log.open("a",encoding="utf8") as f:f.write(fragment[:20])
+        self.assertEqual(len(rows()),1)
+        with self.log.open("a",encoding="utf8") as f:f.write(fragment[20:])
+        b=rows()
+        self.assertEqual(len(b),2)
+        self.assertIn("P02",read(next(x for x in b if x["image"]))["content"][0]["text"])
+        self.assertEqual(a[0]["id"],next(x for x in b if not x["image"])["id"])
+        self.log.write_text(self.message("new.txt"),encoding="utf8")
+        self.assertEqual([x["ext"] for x in rows()],["txt"])
+
+    def test_unwritable_cache(self):
+        import thumbs
+        from unittest.mock import patch
+        with patch.object(thumbs,"CACHE",self.db):
+            self.assertTrue(thumbs.fetch([])["warning"])
+
+if __name__=="__main__":
+    unittest.main()

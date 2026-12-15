@@ -1,10 +1,6 @@
-import os, re, json, sqlite3, subprocess, queue, threading, ctypes
+import os, re, json, sqlite3
 from pathlib import Path
 from urllib.parse import unquote
-from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
-
-
 
 
 HOME = Path(os.environ.get('CODEX_HOME') or Path.home()/'.codex')
@@ -19,21 +15,46 @@ links = re.compile(r'\]\(<?(/?[A-Za-z]:[\\/][^\n>)]*?)>?\)')
 uuid = re.compile(r'(?i)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}')
 def norm(s):
     return os.path.normpath(str(s).removeprefix('\\\\?\\'))
+def state_db():
+    databases = [p for p in HOME.glob('state_*.sqlite') if re.fullmatch(r'state_\d+\.sqlite',p.name)]
+    if not databases:
+        raise ValueError("D01 未找到本地记录。先在 Codex 创建一次本地对话，再点刷新。仍无记录请核对 CODEX_HOME。")
+    return max(databases,key=lambda p:p.stat().st_mtime_ns)
+
 def sessions():
-    db=max(HOME.glob('state_*.sqlite'),key=lambda p:p.stat().st_mtime)
-    con=sqlite3.connect(db.as_uri()+'?mode=ro',uri=True,timeout=2)
+    con=sqlite3.connect(state_db().as_uri()+'?mode=ro',uri=True,timeout=2)
     try:
-        return [(i, (title or name or '无标题').splitlines()[0][:68],norm(log),norm(cwd),date)
-                for i,title,name,log,cwd,date in con.execute("""select id,title,name,rollout_path,cwd,
-                strftime('%m-%d %H:%M',updated_at,'unixepoch','localtime') from threads
-                where archived=0 and rollout_path is not null and coalesce(source,'') not like '%subagent%'
-                order by updated_at desc""")]
+        fields={r[1] for r in con.execute('PRAGMA table_info(threads)')}
+        if not {'id','rollout_path','cwd'}.issubset(fields):
+            raise ValueError("D02 当前数据库格式不兼容。请检查插件更新，勿删除会话数据库。")
+        col=lambda k,default: k if k in fields else default
+        sql=f"""select id,{col('name','NULL')},{col('title','NULL')},rollout_path,cwd,
+            strftime('%m-%d %H:%M',{col('updated_at','NULL')},'unixepoch','localtime') from threads
+            where rollout_path is not null and {col('archived','0')}=0
+            and coalesce({col('source','NULL')},'') not like '%subagent%'
+            order by {col('updated_at','id')} desc"""
+        return [(i,(name or title or '无标题').strip().split('\n')[0][:68],norm(log),norm(cwd or HOME),date or '')
+                for i,name,title,log,cwd,date in con.execute(sql) if i and log]
+    except sqlite3.OperationalError as err:
+        raise ValueError("D03 会话索引暂时不可读。稍后点击刷新，检查文件权限或数据库是否占用。") from err
     finally: con.close()
 
-def scan(row, unique):
+def protected(path):
+    try:
+        p=Path(path).resolve()
+        name=p.name.lower()
+        return (name.startswith('.env') or name in {'auth.json','credentials.json','id_rsa','id_ed25519','.netrc','.npmrc','secrets.json','cookies','login data'}
+                or p.suffix.lower() in {'.pem','.key','.pfx','.p12','.env'}
+                or any(d.lower() in {'.ssh','.aws','.gnupg','.azure'} for d in p.parts)
+                or p.is_relative_to(HOME.resolve()) and (p.suffix.lower() in {'.sqlite','.jsonl','.log'} or name=='config.toml'))
+    except (OSError,ValueError,RuntimeError):
+        return True
+
+def scan(row, unique, cursor=None):
     sid,title,log,cwd,date=row
     records={}
     turn=0
+    ignored=set()
     def add(raw,action='提及',base=None,missing=False):
         raw=unquote(raw.strip().strip('<>')).removeprefix('file:///')
         raw=re.sub(r'^/([a-zA-Z]:)',r'\1',raw)
@@ -45,7 +66,11 @@ def scan(row, unique):
         ext=Path(path).suffix[1:].lower()
         if not ext or len(ext)>12 or (ext=='jsonl' and Path(path).name.startswith('rollout-')):return
         key=os.path.normcase(path)
+        if key in ignored:return
         if key not in records:
+            if protected(path):
+                ignored.add(key)
+                return
             try:
                 present=os.path.isfile(path)
                 if not present and not missing:return
@@ -100,54 +125,84 @@ def scan(row, unique):
                     elif re.search(r'get-content|readfile|view_image|\.open\(|open\(|\bcat\b',prefix):action='读'
                 add(name,action,base)
     with open(log,'rb') as stream:
+        identity=(str(log),cwd,os.fstat(stream.fileno()).st_ino)
+        if cursor and cursor["identity"]==identity:
+            offset=cursor["offset"]
+            stream.seek(max(0,offset-512))
+            if stream.read(min(512,offset))==cursor["tail"]:
+                records={k:v.copy() for k,v in cursor["records"].items()}
+                turn=cursor["turn"]
+            else:
+                stream.seek(0)
+        checkpoint=stream.tell()
+        checkpoint_turn=turn
+        checkpoint_records=None
         for line in stream:
+            if line.endswith(b"\n"):
+                checkpoint=stream.tell()
+            else:
+                checkpoint_turn=turn
+                checkpoint_records={k:v.copy() for k,v in records.items()}
             if b'"event_msg"' not in line[:130] and b'"response_item"' not in line[:130]:continue
             try:a=json.loads(line)['payload']
-            except (ValueError,KeyError):continue
-            t=a.get('type')
-            if t=='task_started':turn+=1
-            elif t=='patch_apply_end' and a.get('success',True):
-                for p,change in (a.get('changes') or {}).items():
-                    add(p,{'add':'写','delete':'删'}.get(change.get('type'),'改'),cwd,True)
-                    if change.get('move_path'):add(change['move_path'],'写',cwd,True)
-            elif t=='message' and a.get('role') in ('assistant','user'):
-                if a['role']=='user':
-                    body='\n'.join(x.get('text','') for x in a.get('content',[]) if not x.get('text','').startswith('<image'))
-                    head,sep,request=body.partition('My request:')
-                    if sep:
-                        terms=anchors(request,0)
-                        for line0 in head.splitlines():
-                            if not line0.startswith('## ') or ': ' not in line0:continue
-                            it=add(line0.split(': ',1)[1],'提及',cwd)
-                            if it and terms and not it.get('chatLabel'):
-                                it.update(chatLabel=terms[0],chatTurn=turn,nearby=terms[1:],attachment=True)
-                for part in a.get('content',[]):
-                    txt=part.get('text','')
-                    if not txt.startswith(('<environment_context>','<permissions','<skills','<app-context>')):parse(txt,a.get('role'),cwd)
-            elif t in ('custom_tool_call','function_call','exec_command_end'):
-                text=a.get('input') or a.get('arguments') or ' '.join(a.get('command') or [])
-                base=norm(a.get('cwd') or cwd)
-                try:
-                    obj=json.loads(text)
-                    if isinstance(obj,dict):
-                        base=norm(obj.get('workdir') or base)
-                        text=obj.get('cmd') or obj.get('patch') or obj.get('path') or text
-                except (ValueError,TypeError):pass
-                parse(text,'cmd',base)
-            elif t in ('custom_tool_call_output','function_call_output'):
-                out=a.get('output')
-                parts=out if isinstance(out,list) else [out]
-                for part in parts:
-                    txt=part.get('text','') if isinstance(part,dict) else part
-                    if not isinstance(txt,str) or len(txt)>500000:continue
-                    for hit in re.finditer(r'(?i)(?:[a-z]:[\\/]|(?:outputs|work)[\\/])[^<>"\r\n|?*]{1,440}?\.'+EXT+r'(?![\w.-])',txt.replace('\\\\','\\')):
-                        add(hit[0],'提及',cwd)
-    roots=[HOME/'generated_images'/sid]
+            except (ValueError,KeyError,TypeError,RecursionError):continue
+            if not isinstance(a,dict):continue
+            try:
+                t=a.get('type')
+                if t=='task_started':turn+=1
+                elif t=='patch_apply_end' and a.get('success',True):
+                    for p,change in (a.get('changes') or {}).items():
+                        add(p,{'add':'写','delete':'删'}.get(change.get('type'),'改'),cwd,True)
+                        if change.get('move_path'):add(change['move_path'],'写',cwd,True)
+                elif t=='message' and a.get('role') in ('assistant','user'):
+                    if a['role']=='user':
+                        body='\n'.join(x.get('text','') for x in a.get('content',[]) if not x.get('text','').startswith('<image'))
+                        head,sep,request=body.partition('My request:')
+                        if sep:
+                            terms=anchors(request,0)
+                            for line0 in head.splitlines():
+                                if not line0.startswith('## ') or ': ' not in line0:continue
+                                it=add(line0.split(': ',1)[1],'提及',cwd)
+                                if it and terms and not it.get('chatLabel'):
+                                    it.update(chatLabel=terms[0],chatTurn=turn,nearby=terms[1:],attachment=True)
+                    for part in a.get('content',[]):
+                        txt=part.get('text','')
+                        if not txt.startswith(('<environment_context>','<permissions','<skills','<app-context>')):parse(txt,a.get('role'),cwd)
+                elif t in ('custom_tool_call','function_call','exec_command_end'):
+                    text=a.get('input') or a.get('arguments') or ' '.join(a.get('command') or [])
+                    base=norm(a.get('cwd') or cwd)
+                    try:
+                        obj=json.loads(text)
+                        if isinstance(obj,dict):
+                            base=norm(obj.get('workdir') or base)
+                            text=obj.get('cmd') or obj.get('patch') or obj.get('path') or text
+                    except (ValueError,TypeError):pass
+                    parse(text,'cmd',base)
+                elif t in ('custom_tool_call_output','function_call_output'):
+                    out=a.get('output')
+                    parts=out if isinstance(out,list) else [out]
+                    for part in parts:
+                        txt=part.get('text','') if isinstance(part,dict) else part
+                        if not isinstance(txt,str) or len(txt)>500000:continue
+                        for hit in re.finditer(r'(?i)(?:[a-z]:[\\/]|(?:outputs|work)[\\/])[^<>"\r\n|?*]{1,440}?\.'+EXT+r'(?![\w.-])',txt.replace('\\\\','\\')):
+                            add(hit[0],'提及',cwd)
+            except (TypeError,AttributeError,ValueError,KeyError,IndexError):
+                continue
+        if cursor is not None:
+            stream.seek(max(0,checkpoint-512))
+            cursor.update(identity=identity, offset=checkpoint, tail=stream.read(min(512,checkpoint)),
+                          turn=turn if checkpoint_records is None else checkpoint_turn,
+                          records=checkpoint_records if checkpoint_records is not None else {k:v.copy() for k,v in records.items()})
+    for item in records.values():
+        try:
+            item["exists"]=os.path.isfile(item["path"])
+            item["stamp"]=os.path.getmtime(item["path"]) if item["exists"] else 0
+        except OSError:
+            item["exists"]=False
+    roots=[HOME/'generated_images'/sid] if uuid.fullmatch(sid) else []
     if unique and any(Path(cwd).is_relative_to(Path.home()/'Documents'/folder) for folder in ('Codex','ChatGPT')):roots.append(Path(cwd)/'outputs')
     for root in roots:
         if root.is_dir():
             for p in root.rglob('*'):
                 if p.is_file() and os.path.normcase(str(p)) not in records:add(str(p),'目录')
     return sorted(records.values(),key=lambda x:(x['last'],x['stamp']),reverse=True)
-
-

@@ -1,79 +1,45 @@
-# 会话文件 · Codex Session Files
+# 会话文件 · Codex Session Files 1.4.0
 
-在 Windows 版 Codex 桌面端的右侧面板里查找本地会话涉及的文件。支持按路径搜索，筛选图片、文档、代码和改动记录，查看缩略图及文件预览，也可在资源管理器定位或在当前聊天中查找。
+在 Codex 桌面端右侧查看本地会话里的图片、文档和代码，按文件名、类型和改动记录筛选。支持缩略图、文本预览、资源管理器定位和聊天查找。
 
-**v1.3.1 是面向 Windows 的源码版。** 仓库内的 `.mcp.json` 保留了开发机绝对路径。不要直接启用原配置，也不用创建同名 Windows 用户。下面的步骤会改写安装副本，并生成仓库外的本地市场配置。
+## 在 Windows 上安装
 
-## 安装
+1. 准备 Windows x64、支持 MCP Apps 侧栏的 Codex 桌面端和 [64 位 Python](https://www.python.org/downloads/windows/)（3.11–3.14，推荐 3.13，安装时勾选加入 PATH）。首次使用请打开桌面端，创建一次本地聊天。不需要 Git、GitHub 账号或 API Key。
+2. 下载此版本 ZIP，完整解压到普通用户可访问的目录。确认来源后，双击 **Install.cmd**。请勿在 ZIP 预览窗口内运行，也不需要管理员权限。
+3. 安装器检测 Codex 命令行，在当前用户的 `%LOCALAPPDATA%\CodexSessionFiles` 创建虚拟环境、生成本机配置并注册本地插件市场。首次下载预览组件需要访问 PyPI。只在显示安装完成后继续。
+4. 保存工作，完全退出桌面端（含托盘）并重启。在右侧栏点 **＋ → 会话文件**，选择本地会话。
+5. 更新或修复时解压新版并重新运行 **Install.cmd**。双击 **Uninstall.cmd** 解除本安装器管理的插件与市场注册。退出桌面端后可手动删除上述安装目录，包括缓存和 previous-* 旧版副本。请勿删除 .codex 目录。
 
-1. 准备 Windows x64、[Python 3.13](https://www.python.org/downloads/windows/)、PowerShell 7，以及支持插件侧栏的 Codex 桌面端和 [Codex CLI](https://developers.openai.com/codex/cli/)。确保终端能运行 `python --version`、`codex plugin add --help` 和 `codex plugin marketplace add --help`。测试 CLI 为 0.174.0-alpha.17。请先在桌面端创建一条本地聊天。
-2. 在普通用户的 PowerShell 7 窗口检查并运行下方命令。它会下载[固定版本源码](https://github.com/2901026119sty/codex-session-files/archive/5704be2ffeb519a7f1c3c16154651e5d593594dd.zip)，在当前用户的 `%LOCALAPPDATA%\CodexSessionFiles` 创建虚拟环境和本地市场，安装依赖并注册插件。需能访问 GitHub 和 PyPI。已有同名插件的用户请避免重复启用。
+### 没有 Codex CLI 怎么办？
 
-```powershell
-$ErrorActionPreference='Stop'
-$lib=Join-Path $env:LOCALAPPDATA 'CodexSessionFiles\library'
-$plug=Join-Path $lib 'plugins\session-files'
-$venv=Join-Path $env:LOCALAPPDATA 'CodexSessionFiles\venv'
-$py=Join-Path $venv 'Scripts\python.exe'
-if (Test-Path $plug) { throw '目标目录已存在，请先确认先前安装情况' }
-Get-Command codex,python | Select-Object Source
-python -c "import sys; assert sys.version_info[:2]==(3,13), '请先切换到 Python 3.13'"
-if ($LASTEXITCODE) { throw '请检查 Python' }
-$zip=Join-Path $env:TEMP ("session-files-"+[guid]::NewGuid()+".zip")
-Invoke-WebRequest -UseBasicParsing 'https://github.com/2901026119sty/codex-session-files/archive/5704be2ffeb519a7f1c3c16154651e5d593594dd.zip' -OutFile $zip
-$stage=Join-Path $env:TEMP ("session-files-"+[guid]::NewGuid())
-Expand-Archive -LiteralPath $zip -DestinationPath $stage
-$folder=Get-ChildItem -LiteralPath $stage -Directory | Select-Object -First 1
-if (!$folder -or !(Test-Path (Join-Path $folder.FullName 'server.py'))) { throw '压缩包无效' }
-python -m venv "$venv"
-if ($LASTEXITCODE) { throw '创建虚拟环境失败' }
-& $py -m pip install --only-binary=:all: Pillow==13.0.0 PyMuPDF==2.2 openpyxl==3.1.5
-if ($LASTEXITCODE) { throw '依赖安装失败' }
-New-Item -ItemType Directory -Force -Path (Split-Path $plug) | Out-Null
-Copy-Item -LiteralPath $folder.FullName -Destination $plug -Recurse -Force
-$cfg=Join-Path $plug '.mcp.json'
-$m=Get-Content -LiteralPath $cfg -Raw -Encoding UTF8 | ConvertFrom-Json
-$m.mcpServers.'session-files'.command=$py
-$m.mcpServers.'session-files'.args=@('-B','-u',(Join-Path $plug 'server.py'))
-$utf8=[Text.UTF8Encoding]::new($false)
-[IO.File]::WriteAllText($cfg,($m | ConvertTo-Json -Depth 8),$utf8)
-$meta=Join-Path $lib '.agents\plugins'
-New-Item -ItemType Directory -Force -Path $meta | Out-Null
-$json='{"name":"session-files-local","interface":{"displayName":"Session Files"},"plugins":[{"name":"session-files","source":{"source":"local","path":"./plugins/session-files"},"policy":{"installation":"AVAILABLE","authentication":"ON_INSTALL"},"category":"Productivity"}]}'
-[IO.File]::WriteAllText((Join-Path $meta 'marketplace.json'),$json,$utf8)
-codex plugin marketplace add "$lib"
-if ($LASTEXITCODE) { throw '注册失败' }
-codex plugin add session-files@session-files-local
-if ($LASTEXITCODE) { throw '安装失败' }
-```
+[Codex CLI](https://developers.openai.com/codex/cli/) 是终端里的 Codex。安装器只用它管理插件，无需让它执行对话。部分 Windows 桌面版会带这个程序，安装器也会搜索常见目录。桌面版自带的程序不一定在 PATH 中，也不一定支持插件命令。
 
-3. 完全退出桌面端（包括系统托盘）并重新启动，在右侧栏点 **＋ → 会话文件**。按需选择本地会话，点击文件名预览。「本地」打开所在目录，「聊天」尝试查找对应文字。
-4. 卸载时在同一 Codex 配置环境中依次运行以下两条命令。插件源文件、虚拟环境和缓存仍保留在上述安装目录，确认无需保留后可自行移除。不要删除整个 `.codex` 目录。
+如果显示 C01，安装器只准备基础模式文件。若桌面端提供本地市场导入入口，可选安装目录下的 library 并启用 session-files。否则先安装或更新官方 CLI，再运行安装器。此时还没有自动注册成功。Windows 本机和 WSL 的 Codex 配置可能不同，请在 Windows 中运行。
 
-```powershell
-codex plugin remove session-files@session-files-local
-codex plugin marketplace remove session-files-local
-```
+### 常见提示
 
-## 兼容性和排错
-
-| 现象 | 检查项 |
+| 提示 | 处理 |
 | --- | --- |
-| 插件无入口或连接关闭 | 检查 CLI 与桌面端是否使用同一 CODEX_HOME、桌面版是否支持 MCP Apps 侧栏、安装目录是否移动。Pillow 是启动依赖，缺失时整个服务无法启动。 |
-| 报错 max() iterable argument is empty | 找不到本地 state_*.sqlite。请先生成本地聊天记录，检查 CODEX_HOME。不要手工创建空数据库。 |
-| 列表为空或会话读取失败 | 依赖 Codex 内部 SQLite 表、字段和 JSONL 日志。缺失、锁定、格式变化及云端会话都可能导致失败。不显示已归档会话和子代理会话。 |
-| 图片无缩略图 | 需要源文件仍在原位置，安装目录可写；缓存首次使用时自动创建。受损、过大、正在保存的图片可能无法解码。缺少 PyMuPDF 时 SVG 和 PDF 无法预览。 |
-| 部分文件找不到或分类有误 | 文件由日志文本推断，无法保证完整和准确。目录补扫只覆盖部分位置。生成过但未记录路径、脚本间接写入等操作可能漏掉。同名文件和命令文本也可能误判。 |
-| 聊天定位失败 | 依赖 Windows UI 自动化、桌面端窗口标题、控件名称和 Ctrl+F。请先切到目标会话并让窗口保持前台。重名会话、界面语言、快捷键、脚本策略可能影响定位。可手动搜索提示词。 |
-| 打开大文件时卡顿 | 日志更新后可能整份重扫。文本只显示前 180 KB，Office 预览主要提取文本和工作表片段，依赖 openpyxl 读取 XLSX。 |
+| P00 / P01 | 选择 64 位 Python 并安装 venv，检查磁盘空间和安装目录权限。 |
+| P02 基础模式 | 仍可搜索、筛选、定位和预览文本。检查 PyPI 网络连接后重跑安装器，无需自行安装到全局 Python。 |
+| C02–C06 / C09 | 检查 CLI 是否支持 plugin 命令、组织权限、CODEX_HOME、同名市场和网络。若超时请重启桌面端再试。 |
+| C07 | 已启用其他市场的同名插件，请先停用。不要同时启动两个会话文件服务。 |
+| C08 | 关闭面板再从右侧 ＋ 打开；如仍断线请重启桌面端，必要时重跑安装器。 |
+| D01–D05 | 检查是否有本地对话、对应日志及可读数据库。不要自行新建空数据库。 |
+| F01–F06 | 检查原文件、访问权限和可写缓存空间。超大、加密、含外部引用或受损的文件可能无法预览。 |
 
-## 数据和权限
+## 使用限制
 
-- 服务通过本机 stdio MCP 工作，读取当前 Codex 配置下的会话索引、日志与其中引用的文件。界面可能展示其他会话的标题、路径和消息片段。文件可位于项目外；只在可信本地环境使用。不要预览不可信文件。
-- 代码没有主动请求模型或上传日志的逻辑。模型可见的工具 `open_session_files` 只打开面板。列表和文件操作声明为 [app-only](https://apps.extensions.modelcontextprotocol.io/api/documents/overview.html)，由宿主转发。该声明不能替代文件访问权限控制。工具发现开销及宿主处理方式因客户端版本而异。
-- 图片缓存在插件目录 `thumbnails/`，文件名为散列，内容仍可查看。源文件删除后副本可能留存。关闭插件后可清理此目录。不要把自己的缓存、日志或修改后的本机配置提交到公开仓库。
+- 读取本机 Codex 的 SQLite 和 JSONL 记录。日志按追加增量解析，点击刷新会完整重扫。内部格式变化、脚本间接生成、归档或仅存云端的会话可能导致文件遗漏。文件归属和改动类型仅为推断。
+- 「聊天」依赖 Windows UI 自动化、PowerShell、前台窗口与相应语言的查找框。重名会话、界面变化和脚本策略可能导致失败。可用提示词手动 Ctrl+F。「本地」使用资源管理器定位文件。
+- 预览是侧栏内的只读视图。文本最多读取 180 KB，Office 以正文或表格片段为主。图片、PDF、SVG 和 XLSX 依赖可选组件。尚未验证所有桌面端版本。
 
-## 许可
+## 数据与权限
 
-本仓库原创源码采用 [MIT](LICENSE)。第三方依赖按各自许可证提供；[PyMuPDF](https://pymupdf.readthedocs.io/en/latest/faq/index.html) 采用 AGPL 或商业许可。打包、分发或用于闭源产品前须单独评估相关义务。
+面板可能显示不同会话的标题、路径、消息片段及项目外的文件。常见敏感文件名默认过滤，无法覆盖所有私密信息。只在受信任的环境中使用，不要预览来源不明的文件。缩略图在安装副本 thumbnails 中，删除源文件后缓存仍可能存在。退出应用后可清理缓存。
 
+插件通过本机 stdio MCP 工作，不主动发送请求给模型。仅 open_session_files 声明为模型可见，列表和预览使用 app-only 工具。宿主决定工具加载与上下文开销。
+
+## 开发
+
+运行 `python -B -m unittest` 执行隔离回归测试。安装时动态生成 .mcp.json，不要将本机配置、缓存或日志提交到仓库。源码采用 [MIT](LICENSE)，外部依赖及其底层库遵循各自的许可证。

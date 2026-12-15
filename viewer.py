@@ -3,9 +3,10 @@ import io
 import re
 import zipfile
 from xml.etree import ElementTree
-from PIL import Image, ImageOps
+
 
 def image_result(image, small):
+    from PIL import ImageOps
     limit = 144 if small else 1800
     image.thumbnail((limit, limit))
     image = ImageOps.exif_transpose(image)
@@ -16,6 +17,9 @@ def image_result(image, small):
 def office(path, ext, page):
     if ext == 'xlsx':
         import openpyxl
+        with zipfile.ZipFile(path) as z:
+            if sum(f.file_size for f in z.infolist())>100000000:
+                raise ValueError('工作簿解压后超过限制')
         book = openpyxl.load_workbook(path,read_only=True,data_only=True,keep_links=False)
         try:
             sheet = book.worksheets[page]
@@ -36,13 +40,26 @@ def office(path, ext, page):
 
 def preview(path, item, small=False, page=0):
     ext=item['ext']
-    if ext in ('pdf','svg'):
-        import pymupdf
-        with pymupdf.open(str(path)) as doc:
-            sheet=doc[page]
-            scale=(144 if small else 1800)/max(sheet.rect.width,sheet.rect.height)
-            pix=sheet.get_pixmap(matrix=pymupdf.Matrix(scale,scale),alpha=False)
-            return dict(image_result(Image.frombytes('RGB',(pix.width,pix.height),pix.samples),small),pages=len(doc))
+    if ext in ('pdf','svg') or item['image']:
+        from PIL import Image
+    limit = 144 if small else 1800
+    if ext == 'pdf':
+        import pypdfium2 as pdf
+        with pdf.PdfDocument(str(path)) as doc:
+            sheet = doc[page]
+            size = max(sheet.get_size())
+            pix = sheet.render(scale=limit/size)
+            return dict(image_result(pix.to_pil(),small),pages=len(doc))
+    if ext == 'svg':
+        import resvg_py
+        if path.stat().st_size > 16000000:
+            raise ValueError('SVG 超过 16 MB，请定位原文件')
+        raw = path.read_text(encoding='utf-8-sig')
+        if re.search(r'<!DOCTYPE|<!ENTITY|(?:href\s*=\s*["\x27]|url\(\s*["\x27]?)(?!#|data:)',raw,re.I):
+            raise ValueError('含外部引用的 SVG 请定位原文件查看')
+        data = resvg_py.svg_to_bytes(svg_string=raw,width=limit,height=limit)
+        with Image.open(io.BytesIO(data)) as img:
+            return image_result(img,small)
     if item['image']:
         with Image.open(path) as img:
             if img.width*img.height>80000000:raise ValueError('图片过大，请定位原文件')
@@ -63,7 +80,9 @@ if __name__=='__main__':
     try:
         path,item,small,page=json.loads(sys.stdin.buffer.readline())
         data=preview(Path(path),item,small,page)
+    except ModuleNotFoundError:
+        data={'error':'P02 预览组件缺失，请联网重新运行 Install.cmd'}
     except Exception:
-        data={'error':True}
+        data={'error':'F03 无法解码。请等待保存完成，或用「本地」检查格式、大小和加密状态。'}
     output.write(json.dumps(data,ensure_ascii=True).encode('ascii'))
     output.close()
