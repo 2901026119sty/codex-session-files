@@ -118,7 +118,7 @@ class Service(unittest.TestCase):
             self.assertTrue(thumbs.fetch([])["warning"])
 
     def test_tool_only_round_lookup(self):
-        from scanner import scan,chat_terms
+        from scanner import scan,chat_plan
         path=self.home/"sample.jpg"
         path.touch()
         def emit(kind,**fields):
@@ -132,13 +132,13 @@ class Service(unittest.TestCase):
         c={}
         row=("id","title",self.log,str(self.home),0)
         item=scan(row,False,c)[0]
-        self.assertEqual(chat_terms(item,c),(["sample.jpg"],16))
+        self.assertEqual(chat_plan(item,c),([("please check this again",16),("sample.jpg",16)],16))
         emit("message",role="assistant",phase="final_answer",content=[dict(text="第十六轮的独特正文")])
         item=scan(row,False,c)[0]
-        self.assertEqual(chat_terms(item,c),(["sample.jpg","第十六轮的独特正文"],16))
+        self.assertIn(("第十六轮的独特正文",16),chat_plan(item,c)[0])
         question()
         scan(row,False,c)
-        self.assertEqual(chat_terms(item,c)[1],16)
+        self.assertEqual(chat_plan(item,c)[1],16)
 
     def test_missing_link(self):
         from scanner import scan
@@ -184,6 +184,59 @@ class Service(unittest.TestCase):
         self.assertTrue(outside.exists())
         for root in roots:
             self.assertEqual({f.name for f in (root/"thumbnails").iterdir()},{'original.webp','notes.txt'})
+
+    def test_image_event_turn_and_neighbors(self):
+        import scanner
+        from unittest.mock import patch
+        sid='00000000-0000-0000-0000-000000000001'
+        folder=self.home/'generated_images'/sid
+        folder.mkdir(parents=True)
+        img=folder/'image.png'
+        img.touch()
+        (folder/'orphan.png').touch()
+        def emit(kind,**attrs):
+            with self.log.open("a",encoding="utf8") as stream:
+                print(json.dumps(dict(type='event_msg',payload=dict(type=kind,**attrs))),file=stream)
+        cursor={}
+        row=(sid,"chat",self.log,str(self.home),0)
+        with patch.object(scanner,'HOME',self.home):
+            for n in range(1,6):
+                emit('task_started')
+                if n==3:
+                    emit('item_completed',thread_id=sid,item=dict(kind='image_gen.generation',
+                         status='completed',savedPath=str(img)))
+                else:emit('message',role='user',content=[dict(text=f"distinct question {n}")])
+                files=scanner.scan(row,False,cursor)
+            self.assertEqual(files,scanner.scan(row,False))
+            target,other=files
+            self.assertEqual(target["generatedTurn"],3)
+            plan,turn=scanner.chat_plan(target,cursor)
+            self.assertEqual([n for _,n in plan],[2,3,4,1,5])
+            self.assertEqual(other["last"],0)
+            self.assertIsNone(scanner.chat_plan(other,cursor)[1])
+            self.assertEqual(scanner.chat_plan(other,cursor)[0][1][1],5)
+            img.unlink()
+            target=scanner.scan(row,False)[0]
+            self.assertFalse(target["exists"])
+            self.assertEqual(scanner.chat_plan(target,cursor)[1],3)
+
+    def test_short_event_text_and_no_turn_metadata(self):
+        from scanner import scan,chat_plan
+        self.log.write_text(json.dumps(dict(type='event_msg',payload=dict(type='user_message',message='继续')))+'\n',encoding='utf8')
+        c={}
+        scan(('id','title',self.log,str(self.home),0),False,c)
+        plan,turn=chat_plan(dict(path='x.png',action='目录',last=0),c)
+        self.assertIsNone(turn)
+        self.assertIn(('继续',None),plan)
+
+    def test_same_turn_text_before_raw_name_and_repeat(self):
+        from scanner import chat_plan
+        hints={1:{'user':('继续',)},2:{'user':('继续',),'assistant':('已经画好二层的灯光示意图',)},3:{'user':('请修改第三张图',)}}
+        item=dict(path='abc.png',action='提及',last=2,chatLabel='abc.png')
+        plan,turn=chat_plan(item,dict(hints=hints))
+        self.assertEqual(plan[0],('已经画好二层的灯光示意图',2))
+        self.assertIn(('继续',2),plan)
+        self.assertEqual(plan[-1][1],3)
 
 if __name__=="__main__":
     unittest.main()

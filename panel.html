@@ -63,7 +63,7 @@ function error(e){
 $('#again').onclick=()=>load(pick.value,true)
 $('#hide').onclick=()=>help.hidden=true
 $('#details').onclick=async()=>{
- const text='Session Files 1.4.1.1 | '+help.querySelector('strong').textContent+' | '+help.querySelector('span').textContent
+ const text='Session Files 1.4.2.1 | '+help.querySelector('strong').textContent+' | '+help.querySelector('span').textContent
  try{await navigator.clipboard.writeText(text);$('#details').textContent='已复制'}
  catch{const range=document.createRange();range.selectNodeContents(help.querySelector('span'));getSelection().removeAllRanges();getSelection().addRange(range);$('#details').textContent='按 Ctrl+C 复制'}
 }
@@ -200,7 +200,7 @@ function draw(){
    const row=element('article','',''),icon=element('span','icon',r.ext.toUpperCase().slice(0,6))
    const split=r.path.lastIndexOf(String.fromCharCode(92))
    const name=element('button','name','');name.title=r.path
-   name.append(element('b','',r.path.slice(split+1)),element('small','',r.path.slice(0,split)),element('em','',(r.exists?r.action:'已缺失')+(r.last?' · 第 '+r.last+' 轮':'')))
+   name.append(element('b','',r.path.slice(split+1)),element('small','',r.path.slice(0,split)),element('em','',(r.exists?(r.generatedTurn?'生成':r.action):'已缺失')+(r.generatedTurn||r.last?' · 第 '+(r.generatedTurn||r.last)+' 轮':' · 轮次未知')))
    name.onclick=icon.onclick=()=>preview(r)
    const chat=element('button','','聊天')
    chat.title='在聊天中查找 · '+(r.chatLabel||name.firstChild.textContent)
@@ -213,9 +213,16 @@ function draw(){
        const d=await action(r,'chat',Number(chat.dataset.next||0))
        if(id!==sid)return
        chat.dataset.next=String(d.next||0)
-       const round=d.turn?'第 '+d.turn+' 轮 · ':''
-       const msg={search:d.context?'找到同轮正文，文件可能只出现在工具记录中':'找到匹配文字',wrong:'先切到所选聊天，再查找',manual:'请按 Ctrl+F 查找',empty:'聊天未命中。加载历史后重试，或点「本地」。查找线索',unknown:'已填写查找栏，请核对结果'}
-       statusLine.textContent=round+msg[d.status]+'「'+d.term+'」'+(d.count>1?' · 再点聊天可换词':'')
+       const round=d.turn?'第 '+d.turn+' 轮 · ':'轮次未知 · '
+       const adjacent=d.turn&&d.clueTurn&&d.clueTurn!==d.turn
+       const reason={title:'缺少可核对的会话标题',editor:'没有识别出聊天输入框',focus:'输入框未获得焦点',box:'未识别查找框',changed:'窗口或查找内容已改变',control:'无法控制查找框',script:'定位脚本未正常运行',timeout:'查找超时',database:'无法读取会话索引'}[d.reason]||'自动定位中断'
+       const msg={search:!d.turn?'匹配到文字，文件轮次仍未知':adjacent?'匹配第 '+d.clueTurn+' 轮附近，请'+(d.clueTurn<d.turn?'往下':'往上')+'找目标图片或文件':d.context?'找到同轮正文，文件可能只出现在工具记录中':'找到匹配文字',wrong:'先切到所选聊天，再查找',manual:reason+'，可按 Ctrl+F 查找',empty:d.more?'未命中，再点聊天继续查找':'未命中。加载历史后重试，或点「本地」。线索',unknown:'已填写查找栏，请核对结果'}
+       statusLine.textContent=round+((adjacent&&d.status!=='search')||(!d.turn&&d.clueTurn)?'第 '+d.clueTurn+' 轮线索 · ':'')+msg[d.status]+'「'+d.term+'」'+(d.count>1?' · 再点聊天可换词':'')
+       if(d.status!=='search'&&d.status!=='wrong'){
+         const copyTerm=element('button','','复制线索')
+         copyTerm.onclick=async()=>{try{await navigator.clipboard.writeText(d.term);copyTerm.textContent='已复制'}catch{const field=element('input','','');field.value=d.term;field.readOnly=true;statusLine.append(field);field.select()}}
+         statusLine.append(copyTerm)
+       }
 
      }catch(e){error(e)}finally{chat.disabled=false}
    }
@@ -238,7 +245,7 @@ document.addEventListener('visibilitychange',()=>{
  if(!document.hidden&&sid&&reader.hidden)load(sid,false)
 })
 $('#refresh').onclick=()=>load(pick.value,true)
-send('ui/initialize',{protocolVersion:'2026-01-26',appInfo:{name:'session-files',version:'1.4.1.1'},appCapabilities:{}}).then(()=>{
+send('ui/initialize',{protocolVersion:'2026-01-26',appInfo:{name:'session-files',version:'1.4.2.1'},appCapabilities:{}}).then(()=>{
  send('ui/notifications/initialized',{},true)
  setTimeout(()=>{if(!pick.options.length)load('')},800)
 }).catch(error)

@@ -57,12 +57,26 @@ def scan(row, unique, cursor=None):
     ignored=set()
     hints={}
     def remember(role,body):
-        if not turn or body.lstrip().startswith(('<','# Files mentioned','[Image')):return
+        if not isinstance(body,str):return
+        body=body.partition('My request:')[2] if 'My request:' in body else body
+        body=body.strip()
+        if body.startswith(('<','# Files mentioned','[Image')):return
         choices=[]
         for phrase in anchors(body[:3500],0):
             if re.search(r'(?i)https?:|[a-z]:[\\/]|password|token|密码|密钥|sk-|@|验证码',phrase):continue
             choices.append(phrase)
-        if choices:hints.setdefault(turn,{})[role]=tuple(choices)
+        if not choices:
+            for line in body[:3500].splitlines():
+                if re.search(r'(?i)https?:|[a-z]:[\\/]|password|token|密码|密钥|sk-|@|验证码|^<|^~~~|^\x60{3}',line.strip()):continue
+                for piece in re.split(r'[*_\x60\[\]|~]+',line):
+                    piece=piece.strip(' >#-')
+                    if piece and len(piece)<=80 and any(c.isalnum() for c in piece):
+                        choices.append(piece[:23])
+                        break
+                if choices:break
+        if choices:
+            roles=hints.setdefault(turn,{})
+            roles[role]=tuple(dict.fromkeys([*choices,*roles.get(role,())]))[:5]
     def add(raw,action='提及',base=None,missing=False):
         raw=unquote(raw.strip().strip('<>')).removeprefix('file:///')
         raw=re.sub(r'^/([a-zA-Z]:)',r'\1',raw)
@@ -161,6 +175,17 @@ def scan(row, unique, cursor=None):
             try:
                 t=a.get('type')
                 if t=='task_started':turn+=1
+                elif t in ('user_message','agent_message'):
+                    remember('user' if t=='user_message' else 'assistant',a.get('message'))
+                elif t=='item_completed' and isinstance(a.get('item'),dict):
+                    event=a['item']
+                    if (event.get('kind')=='image_gen.generation' and event.get('status')=='completed'
+                            and isinstance(event.get('savedPath'),str) and uuid.fullmatch(sid)
+                            and (not a.get('thread_id') or a['thread_id']==sid)):
+                        saved=Path(event['savedPath'])
+                        if saved.parent==HOME/'generated_images'/sid and saved.suffix[1:].lower() in IMAGES:
+                            image=add(str(saved),'写',cwd,True)
+                            if image:image['generatedTurn']=turn
                 elif t=='patch_apply_end' and a.get('success',True):
                     for p,change in (a.get('changes') or {}).items():
                         add(p,{'add':'写','delete':'删'}.get(change.get('type'),'改'),cwd,True)
@@ -177,6 +202,8 @@ def scan(row, unique, cursor=None):
                                 it=add(line0.split(': ',1)[1],'提及',cwd,True)
                                 if it and terms and not it.get('chatLabel'):
                                     it.update(chatLabel=terms[0],chatTurn=turn,nearby=terms[1:],attachment=True)
+                    elif a.get('phase')=='commentary':
+                        remember('progress','\n'.join(x.get('text','') for x in a.get('content',[])))
                     elif a.get('phase') in (None,'final_answer'):
                         remember('assistant','\n'.join(x.get('text','') for x in a.get('content',[])))
                     for part in a.get('content',[]):
@@ -215,20 +242,49 @@ def scan(row, unique, cursor=None):
             item["exists"]=False
     roots=[HOME/'generated_images'/sid] if uuid.fullmatch(sid) else []
     if unique and any(Path(cwd).is_relative_to(Path.home()/'Documents'/folder) for folder in ('Codex','ChatGPT')):roots.append(Path(cwd)/'outputs')
+    # A directory listing alone gives no evidence of a turn.
+    turn=0
     for root in roots:
         if root.is_dir():
             for p in root.rglob('*'):
                 if p.is_file() and os.path.normcase(str(p)) not in records:add(str(p),'目录')
     return sorted(records.values(),key=lambda x:(x['last'],x['stamp']),reverse=True)
 
-def chat_terms(item,cursor):
+def chat_plan(item,cursor):
     name=Path(item['path']).name
-    turn=item.get('chatTurn') or item.get('last')
-    context=cursor.get('hints',{}).get(turn,{}) if item['action']!='目录' else {}
-    direct=item.get('chatLabel') or name
-    other=[s.casefold() for n,roles in cursor.get('hints',{}).items() if n!=turn
-           for phrases in roles.values() for s in phrases]
-    def distinctive(role):
-        return next((x for x in context.get(role,()) if not any(x.casefold() in s for s in other)),None)
-    values=[direct,*item.get('nearby',[])[:2],name,distinctive('user'),distinctive('assistant')]
-    return list(dict.fromkeys(x for x in values if x)),turn
+    turn=item.get('chatTurn') or item.get('generatedTurn') or item.get('last')
+    if item['action']=='目录' or not turn:turn=None
+    hints=cursor.get('hints',{})
+    owners={}
+    for n,roles in hints.items():
+        for phrases in roles.values():
+            for x in phrases:owners.setdefault(x.casefold(),set()).add(n)
+    def phrases(n):
+        roles=hints.get(n,{})
+        candidates=[]
+        for role in ('user','assistant','progress'):
+            options=[x for x in roles.get(role,()) if x.casefold()!=name.casefold()]
+            options.sort(key=lambda x:(len(owners[x.casefold()])>1,len(x)<5))
+            if options:candidates.append(options[0])
+        yield from sorted(candidates,key=lambda x:(len(owners[x.casefold()])>1,len(x)<5))
+    plan={}
+    def include(text,n):
+        if text:plan.setdefault(text,n or None)
+    if turn:
+        for x in phrases(turn):include(x,turn)
+        for x in [item.get('chatLabel'),*item.get('nearby',[])[:2]]:
+            if x!=name:include(x,turn)
+    # Unknown origin: use the newest available text only as a navigation clue.
+    numbers=sorted(hints,key=lambda n:(abs(n-turn),n)) if turn else sorted(hints,reverse=True)
+    for n in numbers:
+        if n==turn:continue
+        for x in phrases(n):
+            if x not in plan:
+                include(x,n)
+                break
+    entries=list(plan.items())
+    # Prefer text for a known turn. For unassigned files only the name is direct evidence.
+    if name not in plan:
+        if turn:entries.insert(max(1,sum(n==turn for _,n in entries)),(name,turn))
+        else:entries.insert(0,(name,None))
+    return entries,turn

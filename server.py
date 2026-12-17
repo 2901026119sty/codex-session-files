@@ -5,7 +5,7 @@ import sqlite3
 from importlib.util import find_spec
 
 
-URI = "ui://session-files/panel-v8.html"
+URI = "ui://session-files/panel-v10.html"
 MIME = "text/html;profile=mcp-app"
 ROOT = Path(__file__).parent
 cache = OrderedDict()
@@ -50,7 +50,7 @@ def files(sid, rows, refresh):
     return list(cache[sid][1].values())
 
 def call(params):
-    from scanner import sessions, state_db, protected, chat_terms
+    from scanner import sessions, state_db, protected, chat_plan
     args=params.get("arguments") or {}
     sid=args.get("session","")
     if params["name"]=="open_session_files":
@@ -80,27 +80,42 @@ def call(params):
     if protected(p):raise ValueError("F04 受保护的文件无法预览。")
     if args["action"]=="chat":
         import shutil
-        terms,turn=chat_terms(item,cache[sid][2])
-        hint=next((x for x in terms if x!=p.name and x!=item.get('chatLabel')),None)
-        offset=int(args.get('page') or 0)%len(terms)
-        terms=terms[offset:]+terms[:offset]
-        result=dict(term=terms[0],turn=turn,status='manual',count=len(terms),next=(offset+1)%len(terms))
+        plan,turn=chat_plan(item,cache[sid][2])
+        offset=int(args.get('page') or 0)%len(plan)
+        batch=plan[offset:offset+9]
+        if len(batch)==1 and batch[0][0]==p.name and offset:
+            batch.append(plan[0])
+        terms=[text for text,n in batch]
+        fallback=next((i for i in [*range(offset,len(plan)),*range(offset)] if plan[i][0]!=p.name),offset)
+        text,n=plan[fallback]
+        result=dict(term=text,turn=turn,clueTurn=n,status='manual',reason='script',
+                    count=len(plan),next=(fallback+1)%len(plan))
         try:
-            db=state_db()
-            con=sqlite3.connect(db.as_uri()+'?mode=ro',uri=True,timeout=2)
+            # Display strings are shortened for the picker. Match the full name when available.
+            con=sqlite3.connect(state_db().as_uri()+'?mode=ro',uri=True,timeout=2)
             try:
-                row=con.execute("select name from threads where id=? and archived=0",(sid,)).fetchone()
-                if not row or not row[0]:return result
+                cols={x[1] for x in con.execute('pragma table_info(threads)')}
+                fields=[x for x in ('name','title') if x in cols]
+                raw=con.execute('select '+','.join(fields)+' from threads where id=?'+(' and archived=0' if 'archived' in cols else ''),(sid,)).fetchone() if fields else None
+                title=next((x.strip() for x in raw or () if x and x.strip()),None)
             finally:con.close()
-            job=subprocess.run([shutil.which('pwsh') or 'powershell.exe','-NoProfile','-NonInteractive','-File',str(ROOT/'find-chat.ps1')],input=json.dumps(dict(title=row[0],terms=terms)).encode()+b"\n",stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=16,creationflags=subprocess.CREATE_NO_WINDOW)
+            if not title:
+                result['reason']='title'
+                return result
+            job=subprocess.run([shutil.which('pwsh') or 'powershell.exe','-NoProfile','-NonInteractive','-File',str(ROOT/'find-chat.ps1')],input=json.dumps(dict(title=title,terms=terms)).encode()+b"\n",stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=21,creationflags=subprocess.CREATE_NO_WINDOW)
             status=job.stdout.strip().decode('ascii','ignore')
             state,_,idx=status.partition(':')
             if state in ('wrong','search','empty','unknown'):result['status']=state
-            if idx.isdigit() and int(idx)<len(terms) and state!='empty':
-                result.update(term=terms[int(idx)],next=(offset+int(idx)+1)%len(terms))
+            if state in ('editor','focus','box','changed','control'):result['reason']=state
+            if idx.isdigit() and int(idx)<len(batch) and state in ('search','unknown'):
+                text,n=batch[int(idx)]
+                result.update(term=text,clueTurn=n,next=(offset+int(idx)+1)%len(plan))
             elif state=='empty':
-                result['term']=hint or terms[0]
-        except Exception:pass
+                end=min(len(plan),offset+len(batch))
+                result.update(next=end%len(plan),more=end<len(plan))
+        except subprocess.TimeoutExpired:result['reason']='timeout'
+        except (sqlite3.Error,ValueError):result['reason']='database'
+        except OSError:result['reason']='script'
         result['context']=result['term']!=p.name and (item.get('attachment') or result['term']!=item.get('chatLabel'))
         return result
     if not p.is_file():raise ValueError("F01 文件已移动或删除。请检查原目录，或在聊天中重新下载。")
@@ -126,7 +141,7 @@ def call(params):
 def handle(method,p):
     if method=="initialize":
         return {"protocolVersion":p.get("protocolVersion","2025-06-18"),"capabilities":{"tools":{},"resources":{}},
-                "serverInfo":{"name":"session-files","version":"1.4.1.1"}}
+                "serverInfo":{"name":"session-files","version":"1.4.2.1"}}
     if method=="ping":return {}
     if method=="tools/list":
         return {"tools":[tool("session_files","会话文件",["session","refresh"],True),

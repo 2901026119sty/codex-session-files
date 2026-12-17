@@ -1,1 +1,1 @@
-{"name":"session-files","version":"1.4.1.1","description":"浏览本机 Codex 会话文件，按类型和改动筛选并预览图片。","mcpServers":"./.mcp.json","interface":{"displayName":"会话文件","shortDescription":"查找本地会话中的图片、文档与代码","category":"Productivity"}}
+{"name":"session-files","version":"1.4.2.1","description":"浏览本机 Codex 会话文件，按类型和改动筛选并预览图片。","mcpServers":"./.mcp.json","interface":{"displayName":"会话文件","shortDescription":"查找本地会话中的图片、文档与代码","category":"Productivity"}}
